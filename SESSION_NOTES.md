@@ -366,10 +366,17 @@ We now have a **fully functional autograd system** on CPU! The next steps are:
 - ✅ Tests passing for batched matmul
 
 #### 2. **OpenGL Infrastructure Setup** 🎉
-- ✅ Added bindbc-opengl and bindbc-glfw dependencies
-- ✅ Created GLContext wrapper for headless compute context
+- ✅ Added bindbc-opengl dependency
+- ✅ Created GLContext wrapper using EGL for headless compute context
+- ✅ Thread-safe context creation (EGL, not GLFW)
 - ✅ Created ComputeShader wrapper for shader compilation/dispatch
 - ✅ Basic tests for GL context creation and shader compilation
+
+**Why EGL instead of GLFW:**
+- Thread-safe: Each thread can create its own context
+- Headless: No window needed for compute shaders
+- Works in unit tests and CI environments
+- Can still share buffers with GLFW contexts later for visualization
 
 ### Next Steps
 

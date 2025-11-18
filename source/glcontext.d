@@ -1,67 +1,168 @@
 /**
  * OpenGL context management for compute shader execution.
+ * Uses EGL for headless, thread-safe contexts.
  */
 module glcontext;
 
 import bindbc.opengl;
-import bindbc.glfw;
 import std.stdio;
 import std.string;
 
+@("GLContext creation")
+unittest
+{
+    // This test requires a GPU with EGL support
+    auto ctx = new GLContext();
+    writeln("GLContext test: Successfully created OpenGL 4.3+ headless context via EGL");
+}
+
+// EGL types and constants (minimal bindings)
+// TODO: Move to separate egl.d module if this grows
+extern(System) @nogc nothrow:
+
+alias EGLint = int;
+alias EGLBoolean = uint;
+alias EGLDisplay = void*;
+alias EGLConfig = void*;
+alias EGLContext = void*;
+alias EGLSurface = void*;
+alias EGLenum = uint;
+
+enum : EGLint
+{
+    EGL_SUCCESS = 0x3000,
+    EGL_NOT_INITIALIZED = 0x3001,
+    EGL_BAD_ACCESS = 0x3002,
+    EGL_BAD_ALLOC = 0x3003,
+    EGL_BAD_ATTRIBUTE = 0x3004,
+    EGL_BAD_CONFIG = 0x3005,
+    EGL_BAD_CONTEXT = 0x3006,
+    EGL_BAD_CURRENT_SURFACE = 0x3007,
+    EGL_BAD_DISPLAY = 0x3008,
+    EGL_BAD_MATCH = 0x3009,
+    EGL_BAD_NATIVE_PIXMAP = 0x300A,
+    EGL_BAD_NATIVE_WINDOW = 0x300B,
+    EGL_BAD_PARAMETER = 0x300C,
+    EGL_BAD_SURFACE = 0x300D,
+    
+    EGL_NONE = 0x3038,
+    EGL_RENDERABLE_TYPE = 0x3040,
+    EGL_OPENGL_BIT = 0x0008,
+    
+    EGL_CONTEXT_MAJOR_VERSION = 0x3098,
+    EGL_CONTEXT_MINOR_VERSION = 0x30FB,
+    EGL_CONTEXT_OPENGL_PROFILE_MASK = 0x30FD,
+    EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT = 0x00000001,
+    
+    EGL_OPENGL_API = 0x30A2,
+}
+
+enum EGL_DEFAULT_DISPLAY = null;
+enum EGL_NO_CONTEXT = null;
+enum EGL_NO_SURFACE = null;
+
+EGLDisplay eglGetDisplay(void* display_id);
+EGLBoolean eglInitialize(EGLDisplay dpy, EGLint* major, EGLint* minor);
+EGLBoolean eglTerminate(EGLDisplay dpy);
+EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint* attrib_list, EGLConfig* configs, EGLint config_size, EGLint* num_config);
+EGLBoolean eglBindAPI(EGLenum api);
+EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint* attrib_list);
+EGLBoolean eglDestroyContext(EGLDisplay dpy, EGLContext ctx);
+EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx);
+EGLint eglGetError();
+const(char)* eglQueryString(EGLDisplay dpy, EGLint name);
+
+enum : EGLint
+{
+    EGL_VENDOR = 0x3053,
+    EGL_VERSION = 0x3054,
+    EGL_EXTENSIONS = 0x3055,
+}
+
 /**
  * RAII wrapper for OpenGL context.
- * Creates a headless context suitable for compute shaders.
+ * Creates a headless EGL context suitable for compute shaders.
+ * Thread-safe - each thread can create its own context.
  */
 class GLContext
 {
-    private GLFWwindow* window;
+    private EGLDisplay display;
+    private EGLContext context;
     private bool initialized = false;
     
     this()
     {
-        // Load GLFW
-        GLFWSupport glfwRet = loadGLFW();
-        if (glfwRet != glfwSupport)
+        // Get default display
+        display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (display is null)
         {
-            throw new Exception("Failed to load GLFW library");
+            throw new Exception("Failed to get EGL display");
         }
         
-        // Initialize GLFW
-        if (!glfwInit())
+        // Initialize EGL
+        EGLint major, minor;
+        if (!eglInitialize(display, &major, &minor))
         {
-            throw new Exception("Failed to initialize GLFW");
+            throw new Exception("Failed to initialize EGL");
         }
         
-        // Request OpenGL 4.3 Core Profile (minimum for compute shaders)
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+        writeln("EGL initialized: ", major, ".", minor);
         
-        // Create invisible window (we only need the context)
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-        window = glfwCreateWindow(1, 1, "TinyGrad-D Compute Context", null, null);
+        // Choose config for OpenGL (not ES)
+        EGLint[3] configAttribs = [
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+            EGL_NONE
+        ];
         
-        if (!window)
+        EGLConfig config;
+        EGLint numConfigs;
+        if (!eglChooseConfig(display, configAttribs.ptr, &config, 1, &numConfigs) || numConfigs == 0)
         {
-            glfwTerminate();
-            throw new Exception("Failed to create GLFW window");
+            eglTerminate(display);
+            throw new Exception("Failed to choose EGL config");
         }
         
-        // Make context current
-        glfwMakeContextCurrent(window);
+        // Bind OpenGL API (not ES)
+        if (!eglBindAPI(EGL_OPENGL_API))
+        {
+            eglTerminate(display);
+            throw new Exception("Failed to bind OpenGL API");
+        }
+        
+        // Create OpenGL 4.3 Core context
+        EGLint[7] contextAttribs = [
+            EGL_CONTEXT_MAJOR_VERSION, 4,
+            EGL_CONTEXT_MINOR_VERSION, 3,
+            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+            EGL_NONE
+        ];
+        
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttribs.ptr);
+        if (context is null)
+        {
+            eglTerminate(display);
+            throw new Exception("Failed to create EGL context (OpenGL 4.3 Core may not be supported)");
+        }
+        
+        // Make context current (no surface needed for compute!)
+        if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context))
+        {
+            eglDestroyContext(display, context);
+            eglTerminate(display);
+            throw new Exception("Failed to make EGL context current");
+        }
         
         // Load OpenGL functions
         GLSupport glRet = loadOpenGL();
         if (glRet < GLSupport.gl43)
         {
-            glfwDestroyWindow(window);
-            glfwTerminate();
-            throw new Exception("OpenGL 4.3 or higher required for compute shaders");
+            eglDestroyContext(display, context);
+            eglTerminate(display);
+            throw new Exception(format!"OpenGL 4.3 or higher required for compute shaders, not %s"(glRet));
         }
         
         // Print GL info
-        writeln("OpenGL Context Created:");
+        writeln("OpenGL Headless Context Created (EGL):");
         writeln("  Vendor: ", fromStringz(glGetString(GL_VENDOR)));
         writeln("  Renderer: ", fromStringz(glGetString(GL_RENDERER)));
         writeln("  Version: ", fromStringz(glGetString(GL_VERSION)));
@@ -74,11 +175,14 @@ class GLContext
     {
         if (initialized)
         {
-            if (window)
+            if (context !is null)
             {
-                glfwDestroyWindow(window);
+                eglDestroyContext(display, context);
             }
-            glfwTerminate();
+            if (display !is null)
+            {
+                eglTerminate(display);
+            }
         }
     }
     
@@ -110,14 +214,14 @@ class GLContext
 @("GLContext creation")
 unittest
 {
-    // This test requires a display/GPU - skip in headless environments
+    // This test requires a GPU with EGL support
     try
     {
         auto ctx = new GLContext();
-        writeln("GLContext test: Successfully created OpenGL 4.3+ context");
+        writeln("GLContext test: Successfully created OpenGL 4.3+ headless context via EGL");
     }
     catch (Exception e)
     {
-        writeln("GLContext test: Skipped (no GPU/display available): ", e.msg);
+        writeln("GLContext test: Skipped (no GPU/EGL available): ", e.msg);
     }
 }

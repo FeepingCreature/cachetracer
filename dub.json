@@ -10,10 +10,10 @@
     "dependencies": {
         "dshould": "*",
         "unit-threaded": "*",
-        "bindbc-opengl": "~>1.1.0",
-        "bindbc-glfw": "~>1.1.0"
+        "bindbc-opengl": "~>1.1.0"
     },
-    "versions": ["GL_43", "GLFW_33"],
+    "versions": ["GL_43"],
+    "libs": ["EGL"],
     "configurations": [
         {
             "name": "application",
