@@ -88,14 +88,14 @@ unittest
     auto a = TestParam.create(backend, 3, [0.0f, 1.0f, 2.0f]);
     auto output = TestOutput.create(backend, 3);
     
-    auto exp = new ExpNode();
-    exp.forward(backend, output.view, [a.dataView]);
+    auto expNode = new ExpNode();
+    expNode.forward(backend, output.view, [a.dataView]);
     
     auto result = output.download(backend);
-    import std.math : exp, approxEqual;
-    result[0].should.be.approximately(exp(0.0f), 1e-5);
-    result[1].should.be.approximately(exp(1.0f), 1e-5);
-    result[2].should.be.approximately(exp(2.0f), 1e-5);
+    import std.math : exp;
+    result[0].should.be.approximately(exp(0.0f), error=1e-5);
+    result[1].should.be.approximately(exp(1.0f), error=1e-5);
+    result[2].should.be.approximately(exp(2.0f), error=1e-5);
     
     a.cleanup(backend);
     output.cleanup(backend);
