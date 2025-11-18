@@ -33,13 +33,21 @@ unittest
     auto xBuffer = backend.allocate(8 * float.sizeof);
     auto xView = TensorView(xBuffer, [4UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
     backend.uploadFloats(xBuffer, xData);
-    auto xNode = new ParameterNode(xView, TensorView()); // Input doesn't need gradient
+    // Create dummy gradient buffer for input (won't be used, but needed for ParameterNode)
+    auto xGradBuffer = backend.allocate(8 * float.sizeof);
+    auto xGradView = TensorView(xGradBuffer, [4UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+    backend.zero(xGradView);
+    auto xNode = new ParameterNode(xView, xGradView);
     
     // Create target buffer
     auto yBuffer = backend.allocate(4 * float.sizeof);
     auto yView = TensorView(yBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
     backend.uploadFloats(yBuffer, yData);
-    auto yNode = new ParameterNode(yView, TensorView()); // Target doesn't need gradient
+    // Create dummy gradient buffer for target (won't be used, but needed for ParameterNode)
+    auto yGradBuffer = backend.allocate(4 * float.sizeof);
+    auto yGradView = TensorView(yGradBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+    backend.zero(yGradView);
+    auto yNode = new ParameterNode(yView, yGradView);
     
     // Create network parameters
     // Hidden layer: 2 -> 4
@@ -134,7 +142,9 @@ unittest
     
     // Cleanup
     backend.free(xBuffer);
+    backend.free(xGradBuffer);
     backend.free(yBuffer);
+    backend.free(yGradBuffer);
     backend.free(w1Buffer);
     backend.free(w1GradBuffer);
     backend.free(w2Buffer);
