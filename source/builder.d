@@ -16,8 +16,8 @@
  * 
  * USAGE:
  *   auto builder = TypedBuilder(backend);
- *   auto x = builder.parameter!(float, value!10)([10]);
- *   auto y = builder.parameter!(float, value!10)([10]);
+ *   auto x = builder.parameter!(float, value(10))([10]);
+ *   auto y = builder.parameter!(float, value(10))([10]);
  *   auto z = builder.add(x, y);  // Returns TypedNode
  *   
  *   auto evaluator = new Evaluator(backend, z.node);
@@ -88,8 +88,8 @@ if (allSatisfy!(isValue, Shapes))
  * 
  * Usage:
  *   auto builder = TypedBuilder(backend);
- *   auto x = builder.parameter!(float, value!10)([10]);
- *   auto y = builder.parameter!(float, value!10)([10]);
+ *   auto x = builder.parameter!(float, value(10))([10]);
+ *   auto y = builder.parameter!(float, value(10))([10]);
  *   auto z = builder.add(x, y);  // Builds graph
  *   
  *   auto evaluator = new Evaluator(backend, z.node);
@@ -294,7 +294,7 @@ struct TypedBuilder
     
     // Matrix multiplication - build graph node
     // For now, simplified to 2D only
-    auto matmul(T, M, K, N)(
+    auto matmul(T, Value M, Value K, Value N)(
         TypedParameter!(T, M, K) a,
         TypedParameter!(T, K, N) b)
     {
@@ -303,7 +303,7 @@ struct TypedBuilder
         return TypedNode!(T, M, N)(node, [a.dims[0], b.dims[1]]);
     }
     
-    auto matmul(T, M, K, N)(
+    auto matmul(T, Value M, Value K, Value N)(
         TypedNode!(T, M, K) a,
         TypedParameter!(T, K, N) b)
     {
@@ -319,7 +319,8 @@ unittest
     auto backend = new CPUBackend();
     auto builder = TypedBuilder(backend);
     
-    auto a = builder.parameter!(float, value!10)([10]);
+    enum v10 = value(10);
+    auto a = builder.parameter!(float, v10)([10]);
     assert(a.dims == [10]);
     
     // Upload and download
@@ -339,9 +340,10 @@ unittest
     auto builder = TypedBuilder(backend);
     
     // Build graph: (a + b) * c
-    auto a = builder.parameter!(float, value!5)([5]);
-    auto b = builder.parameter!(float, value!5)([5]);
-    auto c = builder.parameter!(float, value!5)([5]);
+    enum v5 = value(5);
+    auto a = builder.parameter!(float, v5)([5]);
+    auto b = builder.parameter!(float, v5)([5]);
+    auto c = builder.parameter!(float, v5)([5]);
     
     builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     builder.upload(b, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
@@ -365,15 +367,18 @@ unittest
     auto builder = TypedBuilder(backend);
     
     // These should compile
-    auto a = builder.parameter!(float, value!10)([10]);
-    auto b = builder.parameter!(float, value!10)([10]);
+    enum v10 = value(10);
+    auto a = builder.parameter!(float, v10)([10]);
+    auto b = builder.parameter!(float, v10)([10]);
     auto c = builder.add(a, b);
     
     // These should fail at compile time (shape mismatch)
     static assert(!__traits(compiles, {
+        enum v10 = value(10);
+        enum v20 = value(20);
         auto builder = TypedBuilder(new CPUBackend());
-        auto a = builder.parameter!(float, value!10)([10]);
-        auto b = builder.parameter!(float, value!20)([20]);
+        auto a = builder.parameter!(float, v10)([10]);
+        auto b = builder.parameter!(float, v20)([20]);
         auto c = builder.add(a, b);  // ERROR: shapes don't match
     }));
 }

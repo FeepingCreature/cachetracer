@@ -80,7 +80,7 @@ struct Value
         long newCoeff = coefficient * rhs.coefficient;
         
         // Combine and sort variables
-        string[] combinedVars = variables ~ rhs.variables;
+        string[] combinedVars = variables.dup ~ rhs.variables.dup;
         sort(combinedVars);
         
         return Value(newCoeff, combinedVars);
@@ -133,7 +133,7 @@ struct Value
             toString() ~ " + " ~ rhs.toString());
         
         // Add coefficients
-        return Value(coefficient + rhs.coefficient, variables);
+        return Value(coefficient + rhs.coefficient, variables.dup);
     }
     
     /**
@@ -147,113 +147,99 @@ struct Value
             "Cannot subtract different symbolic values: " ~ 
             toString() ~ " - " ~ rhs.toString());
         
-        return Value(coefficient - rhs.coefficient, variables);
+        return Value(coefficient - rhs.coefficient, variables.dup);
     }
 }
 
 /**
  * Helper function to create a canonicalized Value at compile time.
  * This is the main entry point for creating Values.
- * Use as: value!5 or value!"batch" or value!(2, "n")
+ * Use as: value(5) or value("batch") or value(2, "n")
+ * 
+ * Can be used at compile-time with enum: enum v = value(5);
  */
-template value(T...)
+Value value(T...)(T args)
 {
-    static if (T.length == 1 && is(typeof(T[0]) : long))
+    long coeff = 1;
+    string[] vars;
+    
+    static foreach (i, arg; args)
     {
-        // Single integer: value!5
-        enum value = Value(T[0], []);
+        static if (is(typeof(arg) : long))
+        {
+            coeff *= arg;
+        }
+        else static if (is(typeof(arg) == string))
+        {
+            vars ~= arg;
+        }
+        else
+        {
+            static assert(false, "Value arguments must be integers or string variables");
+        }
     }
-    else static if (T.length == 1 && is(typeof(T[0]) == string))
-    {
-        // Single variable: value!"batch"
-        enum value = Value(1, [T[0]]);
-    }
-    else
-    {
-        // Multiple arguments: value!(2, "n", "m")
-        enum value = {
-            long coeff = 1;
-            string[] vars;
-            
-            static foreach (arg; T)
-            {
-                static if (is(typeof(arg) : long))
-                {
-                    coeff *= arg;
-                }
-                else static if (is(typeof(arg) == string))
-                {
-                    vars ~= arg;
-                }
-                else
-                {
-                    static assert(false, "Value arguments must be integers or string variables");
-                }
-            }
-            
-            // Sort variables alphabetically
-            sort(vars);
-            
-            return Value(coeff, vars);
-        }();
-    }
+    
+    // Sort variables alphabetically
+    sort(vars);
+    
+    return Value(coeff, vars);
 }
 
 @("Value basic types")
 unittest
 {
     // Test basic constant
-    static assert(value!5 == Value(5, []));
+    static assert(value(5) == Value(5, []));
     
     // Test basic variable
-    static assert(value!"n" == Value(1, ["n"]));
+    static assert(value("n") == Value(1, ["n"]));
     
     // Test product with canonicalization
-    static assert(value!(2, 3, "n") == Value(6, ["n"]));
+    static assert(value(2, 3, "n") == Value(6, ["n"]));
     
     // Test variable sorting
-    static assert(value!("z", "a", "m") == Value(1, ["a", "m", "z"]));
+    static assert(value("z", "a", "m") == Value(1, ["a", "m", "z"]));
     
     // Test mixed
-    static assert(value!(4, "foo", 2, "bar") == Value(8, ["bar", "foo"]));
+    static assert(value(4, "foo", 2, "bar") == Value(8, ["bar", "foo"]));
 }
 
 @("Value multiplication")
 unittest
 {
-    static assert(value!(2, "n") * value!(3, "m") == Value(6, ["m", "n"]));
-    static assert(value!4 * value!"batch" == Value(4, ["batch"]));
+    static assert(value(2, "n") * value(3, "m") == Value(6, ["m", "n"]));
+    static assert(value(4) * value("batch") == Value(4, ["batch"]));
 }
 
 @("Value division with cancellation")
 unittest
 {
-    static assert(value!(6, "n") / value!2 == Value(3, ["n"]));
-    static assert(value!(4, "n") / value!"n" == Value(4, cast(string[])[]));
-    static assert(value!(12, "m", "n") / value!(3, "n") == Value(4, ["m"]));
+    static assert(value(6, "n") / value(2) == Value(3, ["n"]));
+    static assert(value(4, "n") / value("n") == Value(4, cast(string[])[]));
+    static assert(value(12, "m", "n") / value(3, "n") == Value(4, ["m"]));
 }
 
 @("Value addition and subtraction")
 unittest
 {
     // Test addition (same type)
-    static assert(value!(2, "n") + value!(3, "n") == Value(5, ["n"]));
-    static assert(value!4 + value!3 == Value(7, cast(string[])[]));
+    static assert(value(2, "n") + value(3, "n") == Value(5, ["n"]));
+    static assert(value(4) + value(3) == Value(7, cast(string[])[]));
     
     // Test subtraction (same type)
-    static assert(value!(5, "n") - value!(2, "n") == Value(3, ["n"]));
+    static assert(value(5, "n") - value(2, "n") == Value(3, ["n"]));
 }
 
 @("Value equality and helper functions")
 unittest
 {
     // Test equality
-    static assert(value!(4, "n") == value!(4, "n"));
-    static assert(value!(2, "n") != value!(3, "n"));
+    static assert(value(4, "n") == value(4, "n"));
+    static assert(value(2, "n") != value(3, "n"));
     
     // Test helper functions
-    static assert(value!(6, "m", "n").coefficient == 6);
-    static assert(value!(6, "m", "n").variables == ["m", "n"]);
-    static assert(value!(6, "m", "n").hasVariable("n"));
-    static assert(!value!(6, "m", "n").hasVariable("k"));
+    static assert(value(6, "m", "n").coefficient == 6);
+    static assert(value(6, "m", "n").variables == ["m", "n"]);
+    static assert(value(6, "m", "n").hasVariable("n"));
+    static assert(!value(6, "m", "n").hasVariable("k"));
 }

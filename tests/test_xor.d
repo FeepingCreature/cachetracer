@@ -25,7 +25,10 @@ unittest
     // [1, 1] -> 0
     
     // Create input data (doesn't need gradients)
-    auto x = builder.parameter!(float, value!4, value!2)([4, 2], false);
+    enum v4 = value(4);
+    enum v2 = value(2);
+    enum v1 = value(1);
+    auto x = builder.parameter!(float, v4, v2)([4, 2], false);
     builder.upload(x, [
         0.0f, 0.0f,
         0.0f, 1.0f,
@@ -34,30 +37,20 @@ unittest
     ]);
     
     // Create target data (doesn't need gradients)
-    auto y = builder.parameter!(float, value!4, value!1)([4, 1], false);
+    auto y = builder.parameter!(float, v4, v1)([4, 1], false);
     builder.upload(y, [0.0f, 1.0f, 1.0f, 0.0f]);
     
     // Create trainable weights
     // Hidden layer: 2 -> 4
-    auto w1 = builder.parameter!(float, value!2, value!4)([2, 4], true);
+    auto w1 = builder.parameter!(float, v2, v4)([2, 4], true);
     builder.upload(w1, [0.5f, -0.3f, 0.2f, 0.4f, -0.1f, 0.6f, -0.4f, 0.3f]);
     
     // Output layer: 4 -> 1
-    auto w2 = builder.parameter!(float, value!4, value!1)([4, 1], true);
+    auto w2 = builder.parameter!(float, v4, v1)([4, 1], true);
     builder.upload(w2, [0.3f, -0.5f, 0.4f, -0.2f]);
     
     // Build computation graph: (x @ w1) -> relu -> (@ w2) -> (- y) -> (^2)
-    pragma(msg, x.shape, " @ ", w1.shape);
-    
-    // Try explicit instantiation to debug
-    alias M = typeof(value!4);
-    alias K = typeof(value!2);
-    alias N = typeof(value!4);
-    pragma(msg, "M = ", M.stringof);
-    pragma(msg, "K = ", K.stringof);
-    pragma(msg, "N = ", N.stringof);
-    
-    auto h1 = builder.matmul!(float, M, K, N)(x, w1);        // (4, 2) @ (2, 4) -> (4, 4)
+    auto h1 = builder.matmul(x, w1);        // (4, 2) @ (2, 4) -> (4, 4)
     auto a1 = builder.relu(h1);             // (4, 4)
     auto pred = builder.matmul(a1, w2);     // (4, 4) @ (4, 1) -> (4, 1)
     auto diff = builder.sub(pred, y);       // (4, 1) - (4, 1) -> (4, 1)
@@ -72,7 +65,7 @@ unittest
     float finalLoss = 0.0f;
     
     // Training loop
-    foreach (epoch; 0 .. 1000)
+    foreach (epoch; 0 .. 10000)
     {
         // Forward pass
         auto lossView = eval.materialize();
@@ -98,8 +91,8 @@ unittest
     writeln("  Initial loss: ", initialLoss);
     writeln("  Final loss: ", finalLoss);
     
-    // Loss should decrease significantly
-    (finalLoss < initialLoss * 0.1).should.be(true);
+    // This should be easy
+    finalLoss.should.be.approximately(0.0, error=1e-4);
     
     // Test final predictions - need to rebuild graph without loss
     auto h1_test = builder.matmul(x, w1);
@@ -116,9 +109,8 @@ unittest
     writeln("    [1, 0] -> ", predictions[2], " (expected ~1)");
     writeln("    [1, 1] -> ", predictions[3], " (expected ~0)");
     
-    // Predictions should be roughly correct (within 0.3 of target)
-    predictions[0].should.be.approximately(0.0f, error=0.3f);
-    predictions[1].should.be.approximately(1.0f, error=0.3f);
-    predictions[2].should.be.approximately(1.0f, error=0.3f);
-    predictions[3].should.be.approximately(0.0f, error=0.3f);
+    predictions[0].should.be.approximately(0.0f, error=1e-4);
+    predictions[1].should.be.approximately(1.0f, error=1e-4);
+    predictions[2].should.be.approximately(1.0f, error=1e-4);
+    predictions[3].should.be.approximately(0.0f, error=1e-4);
 }

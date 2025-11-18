@@ -17,9 +17,11 @@ unittest
     auto builder = TypedBuilder(backend);
     
     // Create a 2x3 matrix
-    auto a = builder.parameter!(float, value!2, value!3)([2, 3], false);
-    auto b = builder.parameter!(float, value!3, value!2)([3, 2], false);
-    auto c = builder.parameter!(float, value!3, value!2)([3, 2], false);
+    enum v2 = value(2);
+    enum v3 = value(3);
+    auto a = builder.parameter!(float, v2, v3)([2, 3], false);
+    auto b = builder.parameter!(float, v3, v2)([3, 2], false);
+    auto c = builder.parameter!(float, v3, v2)([3, 2], false);
     
     // Fill a: [[1, 2, 3], [4, 5, 6]]
     builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);

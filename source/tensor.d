@@ -21,7 +21,7 @@ template Rank(Shapes...)
     enum size_t Rank = Shapes.length;
 }
 
-enum isValue(alias value) = is(typeof(value) : Value!(coeff, vars), long coeff, string[] vars);
+enum isValue(alias v) = is(typeof(v) == Value);
 
 /**
  * Tensor type with compile-time shape checking.
@@ -39,7 +39,7 @@ enum isValue(alias value) = is(typeof(value) : Value!(coeff, vars), long coeff, 
  * 
  * Example:
  *   auto buf = new ubyte[784 * 128 * float.sizeof];
- *   auto tensor = Tensor!(float, value!784, value!128)(buf, [784, 128]);
+ *   auto tensor = Tensor!(float, value(784), value(128))(buf, [784, 128]);
  */
 struct Tensor(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
@@ -50,8 +50,8 @@ if (allSatisfy!(isValue, Shapes))
     
     /**
      * Runtime dimension sizes.
-     * For constant dimensions (Value!5), this holds the constant value.
-     * For symbolic dimensions (Value!"batch"), this holds the actual runtime size.
+     * For constant dimensions (Value(5)), this holds the constant value.
+     * For symbolic dimensions (Value("batch")), this holds the actual runtime size.
      */
     size_t[rank] dims;
     
@@ -238,7 +238,7 @@ auto tensor(T, Shapes...)(size_t[Shapes.length] dims...)
 @("Tensor constant dimensions")
 unittest
 {
-    auto t = Tensor!(float, value!3, value!4).allocate([3, 4]);
+    auto t = Tensor!(float, value(3), value(4)).allocate([3, 4]);
     assert(t.rank == 2);
     assert(t.dims == [3, 4]);
     assert(t.totalSize() == 12);
@@ -249,7 +249,7 @@ unittest
 @("Tensor symbolic dimensions")
 unittest
 {
-    auto t = Tensor!(float, value!"batch", value!784).allocate([32, 784]);
+    auto t = Tensor!(float, value("batch"), value(784)).allocate([32, 784]);
     assert(t.rank == 2);
     assert(t.dims == [32, 784]);
     assert(t.totalSize() == 32 * 784);
@@ -259,7 +259,7 @@ unittest
 @("Tensor mixed dimensions")
 unittest
 {
-    auto t = Tensor!(float, value!"batch", value!28, value!28).allocate([16, 28, 28]);
+    auto t = Tensor!(float, value("batch"), value(28), value(28)).allocate([16, 28, 28]);
     assert(t.rank == 3);
     assert(t.dims == [16, 28, 28]);
     assert(t.totalSize() == 16 * 28 * 28);
@@ -269,7 +269,7 @@ unittest
 @("Tensor element access")
 unittest
 {
-    auto t = Tensor!(float, value!2, value!3).allocate([2, 3]);
+    auto t = Tensor!(float, value(2), value(3)).allocate([2, 3]);
     t[0, 0] = 1.0f;
     t[0, 1] = 2.0f;
     t[1, 2] = 3.0f;
@@ -281,7 +281,7 @@ unittest
 @("Tensor linear indexing")
 unittest
 {
-    auto t = Tensor!(float, value!2, value!3).allocate([2, 3]);
+    auto t = Tensor!(float, value(2), value(3)).allocate([2, 3]);
     assert(t.linearIndex(0, 0) == 0);
     assert(t.linearIndex(0, 1) == 1);
     assert(t.linearIndex(0, 2) == 2);
@@ -294,8 +294,8 @@ unittest
 unittest
 {
     auto buf = new ubyte[12 * float.sizeof];
-    auto t1 = Tensor!(float, value!3, value!4)(buf, [3, 4]);
-    auto t2 = Tensor!(float, value!12)(buf, [12]);  // 1D view of same data
+    auto t1 = Tensor!(float, value(3), value(4))(buf, [3, 4]);
+    auto t2 = Tensor!(float, value(12))(buf, [12]);  // 1D view of same data
     
     t1[0, 0] = 1.0f;
     t1[1, 2] = 2.0f;
@@ -310,7 +310,7 @@ unittest
     auto smallBuf = new ubyte[10];  // Too small
     bool caught = false;
     try {
-        auto t = Tensor!(float, value!3, value!4)(smallBuf, [3, 4]);
+        auto t = Tensor!(float, value(3), value(4))(smallBuf, [3, 4]);
     } catch (Error e) {
         caught = true;
     }
@@ -322,17 +322,17 @@ unittest
 {
     // These should compile
     static assert(__traits(compiles, {
-        auto t1 = Tensor!(float, value!784, value!128).allocate([784, 128]);
-        auto t2 = Tensor!(float, value!"batch", value!10).allocate([32, 10]);
-        auto t3 = Tensor!(double, value!(2, "n"), value!5).allocate([10, 5]);
+        auto t1 = Tensor!(float, value(784), value(128)).allocate([784, 128]);
+        auto t2 = Tensor!(float, value("batch"), value(10)).allocate([32, 10]);
+        auto t3 = Tensor!(double, value(2, "n"), value(5)).allocate([10, 5]);
     }));
     
     // These should fail at compile time (wrong number of dimensions)
     static assert(!__traits(compiles, {
-        auto t = Tensor!(float, value!784, value!128).allocate([784]);  // Too few dims
+        auto t = Tensor!(float, value(784), value(128)).allocate([784]);  // Too few dims
     }));
     
     static assert(!__traits(compiles, {
-        auto t = Tensor!(float, value!784).allocate([784, 128]);  // Too many dims
+        auto t = Tensor!(float, value(784)).allocate([784, 128]);  // Too many dims
     }));
 }
