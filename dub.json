@@ -5,21 +5,28 @@
     "copyright": "Copyright © 2025",
     "license": "MIT",
     "targetType": "executable",
-    "sourcePaths": ["source", "tests"],
-    "importPaths": ["source", "tests"],
+    "sourcePaths": ["source"],
+    "importPaths": ["source"],
     "dependencies": {
-        "dshould": "*"
+        "dshould": "*",
+        "unit-threaded": "*"
     },
     "configurations": [
         {
             "name": "application",
             "targetType": "executable",
-            "mainSourceFile": "source/app.d"
+            "mainSourceFile": "source/app.d",
+            "excludedSourceFiles": ["source/*test*.d"]
         },
         {
             "name": "unittest",
             "targetType": "executable",
-            "mainSourceFile": "source/app.d"
+            "sourcePaths": ["source", "tests"],
+            "importPaths": ["source", "tests"],
+            "mainSourceFile": "tests/ut_main.d",
+            "dependencies": {
+                "unit-threaded": "*"
+            }
         }
     ],
     "buildTypes": {
