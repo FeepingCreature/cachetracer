@@ -184,15 +184,17 @@ interface Backend {
 abstract class OpNode {
     OpNode[] inputs;
     
-    // Execute forward pass
+    // Execute forward pass (mutating - writes to output)
     // output: pre-allocated buffer to write result
     // inputValues: computed values from inputs
+    // Note: Does NOT call backend.materialize() - just applies ops
     abstract void forward(Backend backend, TensorView output, TensorView[] inputValues);
     
-    // Compute gradients w.r.t. inputs
+    // Compute gradients w.r.t. inputs (mutating - writes to gradInputs)
+    // gradInputs: pre-allocated output buffers (one per input)
     // gradOutput: gradient w.r.t. this node's output
     // savedData: saved values from forward (inputs or output, depending on op)
-    // Returns: gradients w.r.t. each input (caller must allocate buffers)
+    // Note: Does NOT call backend.materialize() - just applies ops
     abstract void backward(
         Backend backend,
         TensorView[] gradInputs,  // Pre-allocated output buffers
@@ -200,7 +202,7 @@ abstract class OpNode {
         TensorView[] savedData
     );
     
-    // What to save for backward pass
+    // What to save for backward pass (pure - returns bool)
     abstract bool needsSavedInputs();
     abstract bool needsSavedOutput();
 }
