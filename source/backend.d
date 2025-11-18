@@ -22,6 +22,7 @@
 module backend;
 
 import std.conv : to;
+import std.format;
 
 /**
  * Opaque buffer ID.
@@ -143,6 +144,10 @@ interface Backend
     
     // Element-wise masking: output = a * (b > 0)
     void mulMask(TensorView output, TensorView a, TensorView b);
+    
+    // Matrix multiplication: output = a @ b
+    // a: (M, K), b: (K, N) -> output: (M, N)
+    void matmul(TensorView output, TensorView a, TensorView b);
     
     // Reduce operations (in-place write to output)
     void sum(TensorView output, TensorView input, size_t axis);
@@ -529,6 +534,48 @@ class CPUBackend : Backend
             outIter.popFront();
             aIter.popFront();
             bIter.popFront();
+        }
+    }
+    
+    void matmul(TensorView output, TensorView a, TensorView b)
+    {
+        assert(output.elementSize == float.sizeof);
+        assert(a.elementSize == float.sizeof);
+        assert(b.elementSize == float.sizeof);
+        assert(a.dims.length == 2, "matmul requires 2D tensors");
+        assert(b.dims.length == 2, "matmul requires 2D tensors");
+        assert(output.dims.length == 2, "matmul output must be 2D");
+        
+        size_t M = a.dims[0];
+        size_t K = a.dims[1];
+        size_t N = b.dims[1];
+        
+        assert(b.dims[0] == K, "Inner dimensions must match");
+        assert(output.dims[0] == M, format!"Output rows must match a rows: %s[0] == %s"(output.dims, M));
+        assert(output.dims[1] == N, format!"Output cols must match b cols: %s[1] == %s"(output.dims, N));
+        
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        auto aData = cast(float*)buffers[a.buffer.id].ptr;
+        auto bData = cast(float*)buffers[b.buffer.id].ptr;
+        
+        // Zero output first
+        zero(output);
+        
+        // Naive matrix multiplication (can optimize later)
+        foreach (i; 0 .. M)
+        {
+            foreach (j; 0 .. N)
+            {
+                float sum = 0.0f;
+                foreach (k; 0 .. K)
+                {
+                    size_t aIdx = a.offset + i * a.strides[0] + k * a.strides[1];
+                    size_t bIdx = b.offset + k * b.strides[0] + j * b.strides[1];
+                    sum += aData[aIdx] * bData[bIdx];
+                }
+                size_t outIdx = output.offset + i * output.strides[0] + j * output.strides[1];
+                outData[outIdx] = sum;
+            }
         }
     }
     

@@ -16,7 +16,7 @@
             "name": "application",
             "targetType": "executable",
             "mainSourceFile": "source/app.d",
-            "excludedSourceFiles": ["source/*test*.d"]
+            "excludedSourceFiles": ["source/*test*.d", "tests/*"]
         },
         {
             "name": "unittest",

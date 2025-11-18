@@ -530,6 +530,50 @@ class MaxNode : OpNode
     override bool needsSavedOutput() { return true; }  // Need output for comparison
 }
 
+/**
+ * Matrix multiplication operation: output = a @ b
+ * 
+ * Forward: output = a @ b
+ * Backward: grad_a = grad_output @ b^T, grad_b = a^T @ grad_output
+ */
+class MatMulNode : OpNode
+{
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "MatMul requires 2 inputs");
+        backend.matmul(output, inputValues[0], inputValues[1]);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 2, "MatMul has 2 inputs");
+        assert(savedData.length == 2, "MatMul needs saved inputs");
+        
+        // d/da (a @ b) = grad_output @ b^T
+        // d/db (a @ b) = a^T @ grad_output
+        // savedData = [a, b] (inputs)
+        
+        auto a = savedData[0];
+        auto b = savedData[1];
+        
+        // grad_a = grad_output @ b^T
+        auto bT = backend.permute(b, [1, 0]);
+        backend.matmul(gradInputs[0], gradOutput, bT);
+        
+        // grad_b = a^T @ grad_output
+        auto aT = backend.permute(a, [1, 0]);
+        backend.matmul(gradInputs[1], aT, gradOutput);
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need both a and b
+    override bool needsSavedOutput() { return false; }
+}
+
 // Smoke test - detailed tests are in tests/test_opgraph_nodes.d
 unittest
 {
