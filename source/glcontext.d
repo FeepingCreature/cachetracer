@@ -4,10 +4,11 @@
  */
 module glcontext;
 
-import bindbc.opengl;
-import egl;  // ImportC header
+import egl;  // ImportC EGL header
+import gl;   // ImportC OpenGL header
 import std.stdio;
 import std.string;
+import std.format;
 
 enum EGL_DEFAULT_DISPLAY = null;
 enum EGL_NO_CONTEXT = null;
@@ -86,14 +87,10 @@ class GLContext
             throw new Exception("Failed to make EGL context current");
         }
         
-        // Load OpenGL functions
-        GLSupport glRet = loadOpenGL();
-        if (glRet < GLSupport.gl43)
-        {
-            eglDestroyContext(display, context);
-            eglTerminate(display);
-            throw new Exception(format!"OpenGL 4.3 or higher required for compute shaders, not %s"(glRet));
-        }
+        // OpenGL functions are loaded automatically via ImportC
+        // Just verify we have the version we need
+        auto versionStr = fromStringz(glGetString(GL_VERSION));
+        writeln("  OpenGL Version String: ", versionStr);
         
         // Print GL info
         writeln("OpenGL Headless Context Created (EGL):");

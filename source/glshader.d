@@ -3,7 +3,7 @@
  */
 module glshader;
 
-import bindbc.opengl;
+import gl;  // ImportC OpenGL header
 import glcontext;
 import std.stdio;
 import std.string;
