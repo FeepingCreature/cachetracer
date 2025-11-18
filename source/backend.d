@@ -141,6 +141,9 @@ interface Backend
     void sub(TensorView output, TensorView a, TensorView b);
     void div(TensorView output, TensorView a, TensorView b);
     
+    // Element-wise masking: output = a * (b > 0)
+    void mulMask(TensorView output, TensorView a, TensorView b);
+    
     // Reduce operations (in-place write to output)
     void sum(TensorView output, TensorView input, size_t axis);
     void max(TensorView output, TensorView input, size_t axis);
@@ -479,6 +482,32 @@ class CPUBackend : Backend
         while (!outIter.empty)
         {
             outData[outIter.front] = aData[aIter.front] / bData[bIter.front];
+            outIter.popFront();
+            aIter.popFront();
+            bIter.popFront();
+        }
+    }
+    
+    void mulMask(TensorView output, TensorView a, TensorView b)
+    {
+        assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == a.totalSize());
+        assert(output.totalSize() == b.totalSize());
+        
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        auto aData = cast(float*)buffers[a.buffer.id].ptr;
+        auto bData = cast(float*)buffers[b.buffer.id].ptr;
+        
+        // Use stride iterators to handle non-contiguous tensors
+        auto outIter = StrideIterator(output);
+        auto aIter = StrideIterator(a);
+        auto bIter = StrideIterator(b);
+        
+        while (!outIter.empty)
+        {
+            // output = a * (b > 0)
+            float mask = bData[bIter.front] > 0.0f ? 1.0f : 0.0f;
+            outData[outIter.front] = aData[aIter.front] * mask;
             outIter.popFront();
             aIter.popFront();
             bIter.popFront();

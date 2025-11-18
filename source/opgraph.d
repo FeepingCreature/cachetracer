@@ -441,10 +441,9 @@ class ReluNode : OpNode
         assert(savedData.length == 1, "Relu needs saved input");
         
         // d/dx relu(x) = 1 if x > 0, else 0
-        // We need to compute: grad_input = grad_output * (input > 0)
-        // For now, we'll need a helper operation for this
-        // TODO: Implement element-wise comparison and masking
-        assert(false, "ReLU backward not fully implemented yet");
+        // grad_input = grad_output * (input > 0)
+        // savedData = [input]
+        backend.mulMask(gradInputs[0], gradOutput, savedData[0]);
     }
     
     override bool needsSavedInputs() { return true; }  // Need input for comparison

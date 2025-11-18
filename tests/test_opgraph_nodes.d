@@ -175,3 +175,38 @@ unittest
     a.cleanup(backend);
     output.cleanup(backend);
 }
+
+@("ReluNode backward pass")
+unittest
+{
+    auto backend = new CPUBackend();
+    
+    // Input with mixed positive/negative values
+    auto input = TestParam.create(backend, 5, [-2.0f, -1.0f, 0.0f, 1.0f, 2.0f]);
+    auto output = TestOutput.create(backend, 5);
+    auto gradOutput = TestOutput.create(backend, 5);
+    auto gradInput = TestOutput.create(backend, 5);
+    
+    // Forward pass
+    auto reluNode = new ReluNode();
+    reluNode.forward(backend, output.view, [input.dataView]);
+    
+    // Output should be [0, 0, 0, 1, 2]
+    auto fwdResult = output.download(backend);
+    fwdResult.should.equal([0.0f, 0.0f, 0.0f, 1.0f, 2.0f]);
+    
+    // Set gradient output to all 1s
+    backend.uploadFloats(gradOutput.buffer, [1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+    
+    // Backward pass
+    reluNode.backward(backend, [gradInput.view], gradOutput.view, [input.dataView]);
+    
+    // Gradient should be 0 where input <= 0, and 1 where input > 0
+    auto bwdResult = gradInput.download(backend);
+    bwdResult.should.equal([0.0f, 0.0f, 0.0f, 1.0f, 1.0f]);
+    
+    input.cleanup(backend);
+    output.cleanup(backend);
+    gradOutput.cleanup(backend);
+    gradInput.cleanup(backend);
+}
