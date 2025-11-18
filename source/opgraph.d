@@ -273,6 +273,7 @@ class ReluNode : OpNode
 unittest
 {
     import std.stdio;
+    import dshould;
     writeln("Testing OpGraph nodes...");
     
     auto backend = new CPUBackend();
