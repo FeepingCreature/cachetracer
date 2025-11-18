@@ -287,8 +287,7 @@ unittest
         
         float[] data = [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f];
         writeln("  Uploading data: ", data);
-        writeln("  Data as bytes: ", cast(ubyte[])data);
-        backend.upload(dataBuffer, cast(ubyte[])data);
+        backend.uploadFloats(dataBuffer, data);
         
         // Verify upload worked
         auto uploaded = cast(float[])backend.download(dataBuffer, 10 * float.sizeof);
@@ -321,8 +320,8 @@ unittest
         auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
         auto outView = TensorView(outBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
         
-        backend.upload(aBuffer, cast(ubyte[])[1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        backend.upload(bBuffer, cast(ubyte[])[10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
         
         auto add = new AddNode();
         add.forward(backend, outView, [aView, bView]);
@@ -345,8 +344,8 @@ unittest
         auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
         auto outView = TensorView(outBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
         
-        backend.upload(aBuffer, cast(ubyte[])[1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        backend.upload(bBuffer, cast(ubyte[])[10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
         
         auto mul = new MulNode();
         mul.forward(backend, outView, [aView, bView]);

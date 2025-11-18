@@ -235,6 +235,14 @@ class CPUBackend : Backend
         buffers[buffer.id][0 .. data.length] = data[];
     }
     
+    /**
+     * Helper to upload float array directly.
+     */
+    void uploadFloats(BufferID buffer, const float[] data)
+    {
+        upload(buffer, cast(const ubyte[])data);
+    }
+    
     ubyte[] download(BufferID buffer, size_t bytes)
     {
         assert(buffer.id < buffers.length);
