@@ -285,7 +285,14 @@ unittest
         auto dataView = TensorView(dataBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
         auto gradView = TensorView(gradBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
         
-        backend.upload(dataBuffer, cast(ubyte[])[1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f]);
+        float[] data = [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f];
+        writeln("  Uploading data: ", data);
+        writeln("  Data as bytes: ", cast(ubyte[])data);
+        backend.upload(dataBuffer, cast(ubyte[])data);
+        
+        // Verify upload worked
+        auto uploaded = cast(float[])backend.download(dataBuffer, 10 * float.sizeof);
+        writeln("  Downloaded after upload: ", uploaded);
         
         auto param = new ParameterNode(dataView, gradView);
         
@@ -295,6 +302,7 @@ unittest
         param.forward(backend, outputView, []);
         
         auto result = cast(float[])backend.download(outputBuffer, 10 * float.sizeof);
+        writeln("  Result after forward: ", result);
         result[0].should.be(1.0f);
         result[9].should.be(10.0f);
         
