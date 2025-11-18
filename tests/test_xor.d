@@ -1,5 +1,5 @@
 /**
- * XOR training test - end-to-end integration test using TypedBuilder.
+ * XOR training test - end-to-end integration test using OpGraph/Evaluator/Optimizer.
  */
 module test_xor;
 
@@ -7,14 +7,14 @@ import std.stdio;
 import std.math : abs;
 import dshould;
 import backend;
-import builder;
-import symbolic;
+import opgraph;
+import evaluator;
+import optimizer;
 
-@("XOR training with TypedBuilder - pure API")
+@("XOR training with OpGraph/Evaluator/Optimizer")
 unittest
 {
     auto backend = new CPUBackend();
-    auto builder = TypedBuilder(backend);
     
     // XOR dataset: 4 samples, 2 inputs, 1 output
     // [0, 0] -> 0
@@ -22,55 +22,78 @@ unittest
     // [1, 0] -> 1
     // [1, 1] -> 0
     
-    // Allocate and initialize data
-    auto x = builder.allocate!(float, value!4, value!2)([4, 2]);
-    auto y = builder.allocate!(float, value!4, value!1)([4, 1]);
-    
-    builder.upload(x, [
+    // Create input data (doesn't need gradients)
+    auto xBuffer = backend.allocate(8 * float.sizeof);
+    auto xGradBuffer = backend.allocate(8 * float.sizeof);
+    auto xView = TensorView(xBuffer, [4UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+    auto xGradView = TensorView(xGradBuffer, [4UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(xBuffer, [
         0.0f, 0.0f,
         0.0f, 1.0f,
         1.0f, 0.0f,
         1.0f, 1.0f
     ]);
-    builder.upload(y, [0.0f, 1.0f, 1.0f, 0.0f]);
+    backend.zero(xGradView);
+    auto x = new ParameterNode(xView, xGradView, false);  // requiresGrad = false
     
-    // Initialize weights
-    auto w1 = builder.allocate!(float, value!2, value!4)([2, 4]);
-    auto w2 = builder.allocate!(float, value!4, value!1)([4, 1]);
+    // Create target data (doesn't need gradients)
+    auto yBuffer = backend.allocate(4 * float.sizeof);
+    auto yGradBuffer = backend.allocate(4 * float.sizeof);
+    auto yView = TensorView(yBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+    auto yGradView = TensorView(yGradBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(yBuffer, [0.0f, 1.0f, 1.0f, 0.0f]);
+    backend.zero(yGradView);
+    auto y = new ParameterNode(yView, yGradView, false);  // requiresGrad = false
     
-    builder.upload(w1, [0.5f, -0.3f, 0.2f, 0.4f, -0.1f, 0.6f, -0.4f, 0.3f]);
-    builder.upload(w2, [0.3f, -0.5f, 0.4f, -0.2f]);
+    // Create trainable weights
+    // Hidden layer: 2 -> 4
+    auto w1Buffer = backend.allocate(8 * float.sizeof);
+    auto w1GradBuffer = backend.allocate(8 * float.sizeof);
+    auto w1View = TensorView(w1Buffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+    auto w1GradView = TensorView(w1GradBuffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(w1Buffer, [0.5f, -0.3f, 0.2f, 0.4f, -0.1f, 0.6f, -0.4f, 0.3f]);
+    backend.zero(w1GradView);
+    auto w1 = new ParameterNode(w1View, w1GradView, true);  // requiresGrad = true
     
-    float learningRate = 0.1f;
+    // Output layer: 4 -> 1
+    auto w2Buffer = backend.allocate(4 * float.sizeof);
+    auto w2GradBuffer = backend.allocate(4 * float.sizeof);
+    auto w2View = TensorView(w2Buffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+    auto w2GradView = TensorView(w2GradBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(w2Buffer, [0.3f, -0.5f, 0.4f, -0.2f]);
+    backend.zero(w2GradView);
+    auto w2 = new ParameterNode(w2View, w2GradView, true);  // requiresGrad = true
+    
+    // Build computation graph: (x @ w1) -> relu -> (@ w2) -> (- y) -> (^2)
+    auto h1 = new MatMulNode();
+    h1.inputs = [x, w1];
+    
+    auto a1 = new ReluNode();
+    a1.inputs = [h1];
+    
+    auto pred = new MatMulNode();
+    pred.inputs = [a1, w2];
+    
+    auto diff = new SubNode();
+    diff.inputs = [pred, y];
+    
+    auto loss = new MulNode();
+    loss.inputs = [diff, diff];  // Square the difference
+    
+    // Create evaluator and optimizer
+    auto eval = new Evaluator(backend, loss);
+    auto sgd = new SGD(backend, 0.1f);
+    auto params = [w1, w2];
+    
     float initialLoss = 0.0f;
     float finalLoss = 0.0f;
     
+    // Training loop
     foreach (epoch; 0 .. 1000)
     {
-        // Forward pass - pure functional style!
-        // h1 = x @ w1
-        auto h1Buffer = backend.allocate(16 * float.sizeof);
-        auto h1View = TensorView(h1Buffer, [4UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
-        backend.matmul(h1View, x.view, w1.view);
-        auto h1 = TensorValue!(float, value!4, value!4)(h1View);
-        
-        // a1 = relu(h1)
-        auto a1 = builder.relu(h1);
-        
-        // pred = a1 @ w2
-        auto predBuffer = backend.allocate(4 * float.sizeof);
-        auto predView = TensorView(predBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
-        backend.matmul(predView, a1.view, w2.view);
-        auto pred = TensorValue!(float, value!4, value!1)(predView);
-        
-        // diff = pred - y
-        auto diff = builder.sub(pred, y);
-        
-        // loss = diff * diff
-        auto loss = builder.mul(diff, diff);
-        
-        // Compute total loss
-        auto lossData = builder.download(loss);
+        // Forward pass
+        auto lossView = eval.materialize();
+        auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
         float totalLoss = 0.0f;
         foreach (l; lossData)
             totalLoss += l;
@@ -81,69 +104,43 @@ unittest
             finalLoss = totalLoss;
         
         // Backward pass
-        // grad_diff = 2 * diff
-        auto grad_pred = builder.add(diff, diff);
+        eval.backward();
         
-        // grad_a1 = grad_pred @ w2^T
-        auto w2T = backend.permute(w2.view, [1, 0]);
-        auto grad_a1Buffer = backend.allocate(16 * float.sizeof);
-        auto grad_a1View = TensorView(grad_a1Buffer, [4UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
-        backend.matmul(grad_a1View, grad_pred.view, w2T);
-        auto grad_a1 = TensorValue!(float, value!4, value!4)(grad_a1View);
-        
-        // grad_w2 = a1^T @ grad_pred
-        auto a1T = backend.permute(a1.view, [1, 0]);
-        auto grad_w2Buffer = backend.allocate(4 * float.sizeof);
-        auto grad_w2View = TensorView(grad_w2Buffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
-        backend.matmul(grad_w2View, a1T, grad_pred.view);
-        
-        // grad_h1 = grad_a1 * (h1 > 0)
-        auto grad_h1Buffer = backend.allocate(16 * float.sizeof);
-        auto grad_h1View = TensorView(grad_h1Buffer, [4UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
-        backend.mulMask(grad_h1View, grad_a1.view, h1.view);
-        
-        // grad_w1 = x^T @ grad_h1
-        auto xT = backend.permute(x.view, [1, 0]);
-        auto grad_w1Buffer = backend.allocate(8 * float.sizeof);
-        auto grad_w1View = TensorView(grad_w1Buffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
-        backend.matmul(grad_w1View, xT, grad_h1View);
-        
-        // Update weights: w -= lr * grad
-        auto grad_w1_data = cast(float[])backend.download(grad_w1Buffer, 8 * float.sizeof);
-        auto w1_data = builder.download(w1);
-        foreach (i; 0 .. w1_data.length)
-            w1_data[i] -= learningRate * grad_w1_data[i];
-        builder.upload(w1, w1_data);
-        
-        auto grad_w2_data = cast(float[])backend.download(grad_w2Buffer, 4 * float.sizeof);
-        auto w2_data = builder.download(w2);
-        foreach (i; 0 .. w2_data.length)
-            w2_data[i] -= learningRate * grad_w2_data[i];
-        builder.upload(w2, w2_data);
-        
-        // Cleanup intermediate tensors
-        backend.free(h1Buffer);
-        builder.free(a1);
-        backend.free(predBuffer);
-        builder.free(diff);
-        builder.free(loss);
-        builder.free(grad_pred);
-        backend.free(grad_a1Buffer);
-        backend.free(grad_w2Buffer);
-        backend.free(grad_h1Buffer);
-        backend.free(grad_w1Buffer);
+        // Update weights
+        sgd.step(params);
+        sgd.zeroGrad(params);
     }
     
-    writeln("XOR Training (TypedBuilder - Pure API):");
+    writeln("XOR Training (OpGraph/Evaluator/Optimizer):");
     writeln("  Initial loss: ", initialLoss);
     writeln("  Final loss: ", finalLoss);
     
     // Loss should decrease significantly
     (finalLoss < initialLoss * 0.1).should.be(true);
     
+    // Test final predictions
+    auto predView = eval.materialize();
+    auto predictions = cast(float[])backend.download(predView.buffer, 4 * float.sizeof);
+    
+    writeln("  Predictions:");
+    writeln("    [0, 0] -> ", predictions[0], " (expected ~0)");
+    writeln("    [0, 1] -> ", predictions[1], " (expected ~1)");
+    writeln("    [1, 0] -> ", predictions[2], " (expected ~1)");
+    writeln("    [1, 1] -> ", predictions[3], " (expected ~0)");
+    
+    // Predictions should be roughly correct (within 0.3 of target)
+    abs(predictions[0] - 0.0f).should.be.lessThan(0.3f);
+    abs(predictions[1] - 1.0f).should.be.lessThan(0.3f);
+    abs(predictions[2] - 1.0f).should.be.lessThan(0.3f);
+    abs(predictions[3] - 0.0f).should.be.lessThan(0.3f);
+    
     // Cleanup
-    builder.free(x);
-    builder.free(y);
-    builder.free(w1);
-    builder.free(w2);
+    backend.free(xBuffer);
+    backend.free(xGradBuffer);
+    backend.free(yBuffer);
+    backend.free(yGradBuffer);
+    backend.free(w1Buffer);
+    backend.free(w1GradBuffer);
+    backend.free(w2Buffer);
+    backend.free(w2GradBuffer);
 }
