@@ -1,14 +1,23 @@
 /**
  * Backend abstraction for tensor operations.
  * 
- * The backend is responsible for:
- * - Buffer allocation and management
- * - Actual computation (CPU, GPU, etc.)
- * - Memory transfers
+ * ARCHITECTURE:
+ * - Backend (this file): Untyped, runtime operations on buffers
+ *   - Works with TensorView (runtime metadata)
+ *   - Handles actual computation (CPU/GPU)
+ *   - No templates, no compile-time checking
+ * 
+ * - TypedBuilder (builder.d): Compile-time type-safe wrapper
+ *   - Works with TensorValue!(T, Shapes...) (typed references)
+ *   - Enforces shape compatibility at compile time
+ *   - Forwards to Backend after type checking
+ * 
+ * - Tensor (tensor.d): UNUSED - kept for reference only
+ *   - Original design with owned buffers
+ *   - Superseded by TensorView/TensorValue approach
  * 
  * All operations are IN-PLACE and mutating.
- * The backend works with untyped buffers and simple runtime shape information.
- * Type safety is provided by the TypedBuilder layer on top.
+ * Tensors are views over untyped buffers - they don't own data.
  */
 module backend;
 
@@ -237,20 +246,24 @@ class CPUBackend : Backend
     {
         assert(dst.totalSize() == src.totalSize());
         assert(dst.elementSize == src.elementSize);
+        assert(dst.elementSize == float.sizeof, "Only float supported for now");
         
         auto dstBuf = buffers[dst.buffer.id];
         auto srcBuf = buffers[src.buffer.id];
         
-        // Simple contiguous copy for now
-        // TODO: Handle strides properly
-        assert(dst.isContiguous() && src.isContiguous());
+        auto dstData = cast(float*)dstBuf.ptr;
+        auto srcData = cast(float*)srcBuf.ptr;
         
-        size_t dstByteOffset = dst.offset * dst.elementSize;
-        size_t srcByteOffset = src.offset * src.elementSize;
-        size_t byteSize = dst.totalSize() * dst.elementSize;
+        // Use stride iterators to handle non-contiguous tensors
+        auto dstIter = StrideIterator(dst);
+        auto srcIter = StrideIterator(src);
         
-        dstBuf[dstByteOffset .. dstByteOffset + byteSize] = 
-            srcBuf[srcByteOffset .. srcByteOffset + byteSize];
+        while (!dstIter.empty)
+        {
+            dstData[dstIter.front] = srcData[srcIter.front];
+            dstIter.popFront();
+            srcIter.popFront();
+        }
     }
     
     // Unary operations - simple CPU implementations

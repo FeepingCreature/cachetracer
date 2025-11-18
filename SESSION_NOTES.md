@@ -155,11 +155,12 @@
 
 ### Technical Debt / TODOs
 
-- [ ] `copy()` in CPUBackend assumes contiguous - should use StrideIterator
+- [x] `copy()` in CPUBackend assumes contiguous - should use StrideIterator ✅ FIXED
 - [ ] Reduce operations (sum, max) not implemented yet
 - [ ] No buffer pooling/reuse yet
 - [ ] No reference counting for buffers
 - [ ] Tensor.d file is currently unused (kept for reference)
+- [ ] Consider renaming TensorValue to something clearer (TypedTensor? TensorRef?)
 
 ### Key Learnings
 

@@ -1,5 +1,11 @@
 /**
  * Tensor type system with compile-time shape checking using symbolic values.
+ * 
+ * NOTE: This file is currently UNUSED in the actual implementation.
+ * The runtime system uses TensorView (backend.d) and TensorValue (builder.d) instead.
+ * This file is kept for reference and may be useful for future CPU-only operations.
+ * 
+ * See backend.d for the architecture explanation.
  */
 module tensor;
 

@@ -1,9 +1,30 @@
 /**
  * TypedBuilder - Compile-time type-safe wrapper around Backend.
  * 
- * Provides compile-time shape checking using symbolic Value types.
- * All operations forward to the backend after type checking.
- * Operations are IN-PLACE and mutating.
+ * This is the main user-facing API for tensor operations.
+ * 
+ * KEY CONCEPTS:
+ * - TensorValue!(T, Shapes...): Typed reference to a backend tensor
+ *   - T: Element type (float, double, etc.)
+ *   - Shapes: Compile-time shape specification using Value types
+ *   - Example: TensorValue!(float, value!"batch", value!784, value!10)
+ * 
+ * - All operations are IN-PLACE and mutating
+ *   - You allocate output buffers first
+ *   - Operations write results into pre-allocated buffers
+ *   - This enables gradient accumulation without extra allocations
+ * 
+ * - Compile-time shape checking
+ *   - Shapes must match exactly (enforced by type system)
+ *   - Symbolic dimensions (value!"batch") can be any runtime size
+ *   - Constant dimensions (value!784) must match at runtime
+ * 
+ * USAGE:
+ *   auto builder = TypedBuilder(new CPUBackend());
+ *   auto a = builder.allocate!(float, value!10)([10]);
+ *   auto b = builder.allocate!(float, value!10)([10]);
+ *   auto c = builder.allocate!(float, value!10)([10]);
+ *   builder.add(c, a, b);  // c = a + b (in-place)
  */
 module builder;
 
