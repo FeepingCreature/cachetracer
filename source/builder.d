@@ -1,27 +1,6 @@
 /**
  * TypedBuilder - Compile-time type-safe graph builder.
- * 
- * This is the main user-facing API for building computation graphs.
- * 
- * KEY CONCEPTS:
- * - TypedParameter/TypedNode: Typed wrappers around OpNodes
- *   - Carry compile-time type information (T, Shapes...)
- *   - Build OpGraph structure
- *   - Enable compile-time shape checking
- * 
- * - Pure functional API
- *   - Operations return new nodes (not tensors)
- *   - Graph is built, not executed
- *   - Use Evaluator to execute the graph
- * 
- * USAGE:
- *   auto builder = TypedBuilder(backend);
- *   auto x = builder.parameter!(float, value(10))([10]);
- *   auto y = builder.parameter!(float, value(10))([10]);
- *   auto z = builder.add(x, y);  // Returns TypedNode
- *   
- *   auto evaluator = new Evaluator(backend, z.node);
- *   auto result = evaluator.materialize();  // Execute graph
+ * Typed wrappers around OpNodes with compile-time shape checking.
  */
 module builder;
 
@@ -33,10 +12,6 @@ import std.meta;
 
 enum isValue(alias v) = is(typeof(v) == Value);
 
-/**
- * Typed parameter wrapper.
- * Wraps a ParameterNode with compile-time type information.
- */
 struct TypedParameter(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
@@ -50,9 +25,6 @@ if (allSatisfy!(isValue, Shapes))
 
     ParameterNode node;
 
-    /**
-     * Get runtime dimensions.
-     */
     size_t[Shapes.length] dims() const
     {
         size_t[Shapes.length] result;
@@ -61,10 +33,6 @@ if (allSatisfy!(isValue, Shapes))
     }
 }
 
-/**
- * Typed intermediate node wrapper.
- * Wraps an OpNode with compile-time type information.
- */
 struct TypedNode(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
@@ -75,27 +43,12 @@ if (allSatisfy!(isValue, Shapes))
     OpNode node;
     size_t[Shapes.length] runtimeDims;  // Store dims for shape inference
     
-    /**
-     * Get runtime dimensions.
-     */
     size_t[Shapes.length] dims() const
     {
         return runtimeDims;
     }
 }
 
-/**
- * TypedBuilder - Type-safe computation graph builder.
- * 
- * Usage:
- *   auto builder = TypedBuilder(backend);
- *   auto x = builder.parameter!(float, value(10))([10]);
- *   auto y = builder.parameter!(float, value(10))([10]);
- *   auto z = builder.add(x, y);  // Builds graph
- *   
- *   auto evaluator = new Evaluator(backend, z.node);
- *   auto result = evaluator.materialize();  // Executes graph
- */
 struct TypedBuilder
 {
     Backend backend;
@@ -105,10 +58,6 @@ struct TypedBuilder
         this.backend = backend;
     }
     
-    /**
-     * Create a parameter node (trainable or input data).
-     * Returns a typed parameter wrapper.
-     */
     TypedParameter!(T, Shapes) parameter(T, Shapes...)(
         size_t[Shapes.length] runtimeDims,
         bool requiresGrad = true)
@@ -167,18 +116,12 @@ struct TypedBuilder
         return TypedParameter!(T, Shapes)(node);
     }
     
-    /**
-     * Upload data to a parameter.
-     */
     void upload(T, Shapes...)(TypedParameter!(T, Shapes) param, const T[] data)
     {
         assert(data.length == param.node.data.totalSize());
         backend.upload(param.node.data.buffer, cast(const ubyte[])data);
     }
     
-    /**
-     * Download data from a parameter.
-     */
     T[] download(T, Shapes...)(TypedParameter!(T, Shapes) param)
     {
         auto bytes = backend.download(param.node.data.buffer, param.node.data.totalSize() * T.sizeof);

@@ -1,84 +1,23 @@
 /**
  * OpGraph - Passive computation graph structure.
- * 
- * This module defines the operation graph nodes that represent
- * the computation. OpNodes are passive - they just describe operations,
- * they don't execute them. The Evaluator is responsible for execution.
- * 
- * KEY PRINCIPLES:
- * - OpNodes are passive structure (no execution logic)
- * - No cached values (Evaluator manages caching)
- * - Only forward references (inputs)
- * - Polymorphic operations (each op is a subclass)
+ * OpNodes describe operations, Evaluator executes them.
  */
 module opgraph;
 
 import backend;
 import dshould;
 
-/**
- * Base class for all operation nodes.
- * 
- * OpNodes describe operations but don't execute them.
- * The Evaluator calls forward/backward with pre-allocated buffers.
- */
 abstract class OpNode
 {
-    OpNode[] inputs;  // Only forward references
+    OpNode[] inputs;
     
-    /**
-     * Execute forward pass (mutating - writes to output).
-     * 
-     * Params:
-     *   backend = Backend to use for computation
-     *   output = Pre-allocated buffer to write result
-     *   inputValues = Computed values from inputs
-     * 
-     * Note: Does NOT call backend.materialize() - just applies ops
-     */
     abstract void forward(Backend backend, TensorView output, TensorView[] inputValues);
-    
-    /**
-     * Compute gradients w.r.t. inputs (mutating - writes to gradInputs).
-     * 
-     * Params:
-     *   backend = Backend to use for computation
-     *   gradInputs = Pre-allocated output buffers (one per input)
-     *   gradOutput = Gradient w.r.t. this node's output
-     *   savedData = Saved values from forward (inputs or output, depending on op)
-     * 
-     * Note: Does NOT call backend.materialize() - just applies ops
-     */
-    abstract void backward(
-        Backend backend,
-        TensorView[] gradInputs,
-        TensorView gradOutput,
-        TensorView[] savedData
-    );
-    
-    /**
-     * Does this operation need to save its inputs for backward pass?
-     */
+    abstract void backward(Backend backend, TensorView[] gradInputs, TensorView gradOutput, TensorView[] savedData);
     abstract bool needsSavedInputs();
-    
-    /**
-     * Does this operation need to save its output for backward pass?
-     */
     abstract bool needsSavedOutput();
-    
-    /**
-     * Compute output shape given input shapes.
-     * Returns the dimensions array for the output tensor.
-     */
     abstract size_t[] outputShape(TensorView[] inputValues);
 }
 
-/**
- * Parameter node - leaf node with trainable data.
- * 
- * Parameters have persistent data and gradient buffers.
- * They don't have inputs (they're leaf nodes).
- */
 class ParameterNode : OpNode
 {
     TensorView data;  // Persistent parameter buffer
@@ -120,13 +59,7 @@ class ParameterNode : OpNode
     }
 }
 
-/**
- * Addition operation: output = a + b
- * 
- * Forward: output = a + b
- * Backward: grad_a = grad_output, grad_b = grad_output
- */
-class AddNode : OpNode
+class AddNode : OpNode  // output = a + b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -157,13 +90,7 @@ class AddNode : OpNode
     }
 }
 
-/**
- * Multiplication operation: output = a * b
- * 
- * Forward: output = a * b
- * Backward: grad_a = grad_output * b, grad_b = grad_output * a
- */
-class MulNode : OpNode
+class MulNode : OpNode  // output = a * b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -197,13 +124,7 @@ class MulNode : OpNode
     }
 }
 
-/**
- * Negation operation: output = -input
- * 
- * Forward: output = -input
- * Backward: grad_input = -grad_output
- */
-class NegNode : OpNode
+class NegNode : OpNode  // output = -input
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -233,13 +154,7 @@ class NegNode : OpNode
     }
 }
 
-/**
- * Exponential operation: output = exp(input)
- * 
- * Forward: output = exp(input)
- * Backward: grad_input = grad_output * exp(input)
- */
-class ExpNode : OpNode
+class ExpNode : OpNode  // output = exp(input)
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -272,13 +187,7 @@ class ExpNode : OpNode
     }
 }
 
-/**
- * Subtraction operation: output = a - b
- * 
- * Forward: output = a - b
- * Backward: grad_a = grad_output, grad_b = -grad_output
- */
-class SubNode : OpNode
+class SubNode : OpNode  // output = a - b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -309,13 +218,7 @@ class SubNode : OpNode
     }
 }
 
-/**
- * Division operation: output = a / b
- * 
- * Forward: output = a / b
- * Backward: grad_a = grad_output / b, grad_b = -grad_output * a / (b * b)
- */
-class DivNode : OpNode
+class DivNode : OpNode  // output = a / b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -383,13 +286,7 @@ class DivNode : OpNode
     }
 }
 
-/**
- * Logarithm operation: output = log(input)
- * 
- * Forward: output = log(input)
- * Backward: grad_input = grad_output / input
- */
-class LogNode : OpNode
+class LogNode : OpNode  // output = log(input)
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -422,13 +319,7 @@ class LogNode : OpNode
     }
 }
 
-/**
- * Square root operation: output = sqrt(input)
- * 
- * Forward: output = sqrt(input)
- * Backward: grad_input = grad_output / (2 * sqrt(input))
- */
-class SqrtNode : OpNode
+class SqrtNode : OpNode  // output = sqrt(input)
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -478,13 +369,7 @@ class SqrtNode : OpNode
     }
 }
 
-/**
- * ReLU operation: output = max(0, input)
- * 
- * Forward: output = max(0, input)
- * Backward: grad_input = grad_output * (input > 0)
- */
-class ReluNode : OpNode
+class ReluNode : OpNode  // output = max(0, input)
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
@@ -518,13 +403,7 @@ class ReluNode : OpNode
     }
 }
 
-/**
- * Sum reduction operation: output = sum(input, axis)
- * 
- * Forward: output = sum(input, axis)
- * Backward: grad_input = expand(grad_output) (broadcast back)
- */
-class SumNode : OpNode
+class SumNode : OpNode  // output = sum(input, axis)
 {
     size_t axis;
     
@@ -573,13 +452,7 @@ class SumNode : OpNode
     }
 }
 
-/**
- * Max reduction operation: output = max(input, axis)
- * 
- * Forward: output = max(input, axis)
- * Backward: grad_input = grad_output * (input == max) (mask)
- */
-class MaxNode : OpNode
+class MaxNode : OpNode  // output = max(input, axis)
 {
     size_t axis;
     
@@ -628,13 +501,7 @@ class MaxNode : OpNode
     }
 }
 
-/**
- * Matrix multiplication operation: output = a @ b
- * 
- * Forward: output = a @ b
- * Backward: grad_a = grad_output @ b^T, grad_b = a^T @ grad_output
- */
-class MatMulNode : OpNode
+class MatMulNode : OpNode  // output = a @ b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {

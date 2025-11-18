@@ -1,18 +1,6 @@
 /**
  * Evaluator - Active execution engine for OpGraph.
- * 
- * The Evaluator owns execution state and manages graph traversal.
- * It's responsible for:
- * - Executing forward pass with caching
- * - Executing backward pass with gradient accumulation
- * - Managing temporary buffer allocation
- * - Topological ordering of operations
- * 
- * KEY PRINCIPLES:
- * - OpGraph is passive structure (just data)
- * - Evaluator is active (handles execution)
- * - All execution state is temporary (only valid during forward/backward)
- * - Gradient accumulation is automatic for nodes with multiple consumers
+ * Manages forward/backward passes with caching and gradient accumulation.
  */
 module evaluator;
 
@@ -20,14 +8,6 @@ import backend;
 import opgraph;
 import std.stdio;
 
-/**
- * Evaluator - Executes computation graphs.
- * 
- * Usage:
- *   auto evaluator = new Evaluator(backend, rootNode);
- *   auto result = evaluator.materialize();  // Forward pass
- *   evaluator.backward();                    // Backward pass
- */
 class Evaluator
 {
     Backend backend;

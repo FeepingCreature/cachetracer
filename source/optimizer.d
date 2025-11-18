@@ -1,33 +1,15 @@
-/**
- * Optimizer interface and implementations.
- */
 module optimizer;
 
 import backend;
 import opgraph;
 
-/**
- * Base optimizer interface.
- */
 interface Optimizer
 {
-    /**
-     * Update parameters based on their gradients.
-     */
     void step(ParameterNode[] params);
-    
-    /**
-     * Zero all parameter gradients.
-     */
     void zeroGrad(ParameterNode[] params);
 }
 
-/**
- * Stochastic Gradient Descent optimizer.
- * 
- * Updates: param = param - learningRate * grad
- */
-class SGD : Optimizer
+class SGD : Optimizer  // param -= learningRate * grad
 {
     Backend backend;
     float learningRate;
