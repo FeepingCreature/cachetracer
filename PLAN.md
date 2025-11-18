@@ -18,6 +18,36 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 
 ---
 
+## Stage 0: Symbolic Type System (PREREQUISITE)
+
+**See PREP_PLAN.md for full details**
+
+### 0.1 Compile-Time Symbolic Math
+**File**: `source/symbolic.d`
+
+- [ ] `struct Value(Args...)` - Symbolic value type
+  - Integer literals: `Value!5`
+  - String variables: `Value!"batch"`
+  - Products: `Value!(4, "n", "m")`
+  - Canonical form normalization
+  
+- [ ] Arithmetic operations
+  - Multiplication: `Value!2 * Value!"n"` → `Value!(2, "n")`
+  - Division with cancellation: `Value!(4, "n") / Value!"n"` → `Value!4`
+  - Addition (equal types only): `Value!(2, "n") + Value!(3, "n")` → `Value!(5, "n")`
+  - Compile-time errors for invalid operations
+
+- [ ] Helper functions
+  - `substitute(string var, int value)` - Replace variable with constant
+  - `hasVariable(string var)` - Check variable presence
+  - `coefficient()` - Extract integer coefficient
+
+### 0.2 Testing
+- [ ] Unit tests for all operations
+- [ ] Test canonical form normalization
+- [ ] Test compile-time error cases
+- [ ] Integration tests with template constraints
+
 ## Stage 1: Tensor Abstraction & Core Infrastructure
 
 ### 1.1 Project Setup
@@ -29,36 +59,38 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 ### 1.2 Tensor Type System
 **File**: `source/tensor.d`
 
-- [ ] `struct TensorShape(size_t N)` - Compile-time dimensionality
-  - Dimensions array `size_t[N] dims`
-  - Stride array `size_t[N] strides`
-  - Offset `size_t offset`
-  - Total size calculation
-  - Contiguity checking
-
-- [ ] `struct TensorView(T, size_t N)` - Non-owning view
-  - Shape information
-  - Buffer reference (no ownership)
-  - Index calculation helpers
-  - CTFE index string generation for shader code
-
-- [ ] `struct Tensor(T, size_t N)` - Owning tensor
+- [ ] `struct Tensor(T, Shapes...)` - Owning tensor with compile-time shape checking
+  - `Shapes` is a tuple of `Value` types (from symbolic.d)
+  - Example: `Tensor!(float, Value!"batch", Value!784, Value!10)`
   - OpenGL buffer handle (SSBO)
-  - TensorView for metadata
   - Allocation/deallocation
   - Host<->Device transfer
-  - Reshape/view operations (stride manipulation)
+  - Compile-time shape validation
+
+- [ ] `struct TensorView(T, Shapes...)` - Non-owning view
+  - Same shape system as Tensor
+  - Buffer reference (no ownership)
+  - Stride/offset information for views
+  - CTFE index string generation for shader code
+
+- [ ] Runtime shape information
+  - `size_t[N] runtimeDims` - Actual runtime dimensions (for symbolic variables)
+  - `size_t[N] strides` - Stride array
+  - `size_t offset` - Offset for views
+  - Total size calculation
+  - Contiguity checking
 
 ### 1.3 Index Calculation & Shader Code Generation
 **File**: `source/indexing.d`
 
-- [ ] `string generateIndexExpr(size_t N)(string[N] indices)` - CTFE function
-  - Input: array of index variable names (e.g., `["i", "j", "k"]`)
+- [ ] `string generateIndexExpr(Shapes...)(string[] indices)` - CTFE function
+  - Input: `Shapes` (Value types) and index variable names
   - Output: GLSL expression string for linear index
   - Formula: `offset + sum(indices[i] * strides[i])`
   - Example: `"offset + i*stride0 + j*stride1 + k*stride2"`
+  - Compile-time validation that index count matches shape rank
 
-- [ ] Broadcasting rules implementation
+- [ ] Broadcasting rules implementation (using Value type matching)
 - [ ] Stride calculation for common operations (transpose, slice, etc.)
 
 ### 1.4 Buffer Management
@@ -128,17 +160,18 @@ Following tinygrad's minimal ops philosophy:
 - [ ] **TernaryOps.WHERE**: Conditional selection (a ? b : c)
 
 ### 2.3 Operation Implementation Pattern
-Each operation follows this pattern:
+Each operation follows this pattern with compile-time shape checking:
 
 ```d
 // In-place operation: separate allocation from computation
-void opAdd(T, size_t N)(
-    ref Tensor!(T,N) output,  // Pre-allocated output buffer
-    ref Tensor!(T,N) a,
-    ref Tensor!(T,N) b
+// Shapes are checked at compile time!
+void opAdd(T, Shapes...)(
+    ref Tensor!(T, Shapes) output,  // Pre-allocated output buffer
+    ref Tensor!(T, Shapes) a,       // Must match output shape
+    ref Tensor!(T, Shapes) b        // Must match output shape
 ) {
     // 1. Generate shader code at compile time
-    enum shaderCode = generateBinaryOpShader!(T, N, "a + b");
+    enum shaderCode = generateBinaryOpShader!(T, Shapes, "a + b");
     
     // 2. Compile/cache shader
     auto shader = getOrCompileShader(shaderCode);
@@ -148,11 +181,26 @@ void opAdd(T, size_t N)(
     shader.bind(1, a.buffer);
     shader.bind(2, b.buffer);
     
-    // 4. Set uniforms (strides, offsets, dims)
-    shader.setUniforms(output.shape, a.shape, b.shape);
+    // 4. Set uniforms (strides, offsets, runtime dims)
+    shader.setUniforms(output.runtimeDims, output.strides, output.offset,
+                       a.runtimeDims, a.strides, a.offset,
+                       b.runtimeDims, b.strides, b.offset);
     
     // 5. Dispatch
     shader.dispatch(output.totalSize);
+}
+
+// Matrix multiply with shape checking
+auto matmul(T, B, M, N, K)(
+    ref Tensor!(T, B, M, N) a,
+    ref Tensor!(T, B, N, K) b
+) {
+    // N dimensions must match - enforced by type system!
+    auto output = Tensor!(T, B, M, K)(a.runtimeDims[0], 
+                                       a.runtimeDims[1], 
+                                       b.runtimeDims[2]);
+    // ... implementation ...
+    return output;
 }
 ```
 
@@ -249,12 +297,12 @@ For each forward operation, implement backward:
 
 ### 3.6 Weight Update Pattern
 ```d
-// Example usage pattern
-auto w = GradTensor!(float, 2)([784, 128], requiresGrad: true);
-auto x = GradTensor!(float, 2)([batch, 784], requiresGrad: false);
+// Example usage pattern with compile-time shape checking
+auto w = GradTensor!(float, Value!784, Value!128)(requiresGrad: true);
+auto x = GradTensor!(float, Value!"batch", Value!784)(batchSize, requiresGrad: false);
 
-// Forward
-auto h = matmul(x, w);
+// Forward - shapes checked at compile time!
+auto h = matmul(x, w);  // Type: GradTensor!(float, Value!"batch", Value!128)
 auto loss = mse(h, target);
 
 // Backward
