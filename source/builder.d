@@ -28,9 +28,10 @@ module builder;
 import backend;
 import opgraph;
 import symbolic;
-import tensor;
 import std.conv : to;
 import std.meta;
+
+enum isValue(alias v) = is(typeof(v) == Value);
 
 /**
  * Typed parameter wrapper.
@@ -43,7 +44,7 @@ if (allSatisfy!(isValue, Shapes))
 
     alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
-    enum size_t rank = Rank!Shapes;
+    enum size_t rank = Shapes.length;
     static enum string ToString(alias a) = a.toString;
     enum string shape = format!"<%-(%s, %)>"([staticMap!(ToString, ShapeTypes)]);
 
@@ -69,7 +70,7 @@ if (allSatisfy!(isValue, Shapes))
 {
     alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
-    enum size_t rank = Rank!Shapes;
+    enum size_t rank = Shapes.length;
     
     OpNode node;
     size_t[Shapes.length] runtimeDims;  // Store dims for shape inference
