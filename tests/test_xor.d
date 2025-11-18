@@ -48,7 +48,16 @@ unittest
     
     // Build computation graph: (x @ w1) -> relu -> (@ w2) -> (- y) -> (^2)
     pragma(msg, x.shape, " @ ", w1.shape);
-    auto h1 = builder.matmul(x, w1);        // (4, 2) @ (2, 4) -> (4, 4)
+    
+    // Try explicit instantiation to debug
+    alias M = typeof(value!4);
+    alias K = typeof(value!2);
+    alias N = typeof(value!4);
+    pragma(msg, "M = ", M.stringof);
+    pragma(msg, "K = ", K.stringof);
+    pragma(msg, "N = ", N.stringof);
+    
+    auto h1 = builder.matmul!(float, M, K, N)(x, w1);        // (4, 2) @ (2, 4) -> (4, 4)
     auto a1 = builder.relu(h1);             // (4, 4)
     auto pred = builder.matmul(a1, w2);     // (4, 4) @ (4, 1) -> (4, 1)
     auto diff = builder.sub(pred, y);       // (4, 1) - (4, 1) -> (4, 1)
