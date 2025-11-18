@@ -328,7 +328,7 @@ unittest
         add.forward(backend, outView, [aView, bView]);
         
         auto result = cast(float[])backend.download(outBuffer, 5 * float.sizeof);
-        assert(result == [11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
+        result.should.equal([11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
         
         backend.free(aBuffer);
         backend.free(bBuffer);
@@ -352,7 +352,7 @@ unittest
         mul.forward(backend, outView, [aView, bView]);
         
         auto result = cast(float[])backend.download(outBuffer, 5 * float.sizeof);
-        assert(result == [10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
+        result.should.equal([10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
         
         backend.free(aBuffer);
         backend.free(bBuffer);
