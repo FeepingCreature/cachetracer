@@ -89,15 +89,15 @@ class GLContext
         
         // OpenGL functions are loaded automatically via ImportC
         // Just verify we have the version we need
-        auto versionStr = fromStringz(glGetString(GL_VERSION));
+        auto versionStr = fromStringz(cast(const char*)glGetString(GL_VERSION));
         writeln("  OpenGL Version String: ", versionStr);
         
         // Print GL info
         writeln("OpenGL Headless Context Created (EGL):");
-        writeln("  Vendor: ", fromStringz(glGetString(GL_VENDOR)));
-        writeln("  Renderer: ", fromStringz(glGetString(GL_RENDERER)));
-        writeln("  Version: ", fromStringz(glGetString(GL_VERSION)));
-        writeln("  GLSL Version: ", fromStringz(glGetString(GL_SHADING_LANGUAGE_VERSION)));
+        writeln("  Vendor: ", fromStringz(cast(const char*)glGetString(GL_VENDOR)));
+        writeln("  Renderer: ", fromStringz(cast(const char*)glGetString(GL_RENDERER)));
+        writeln("  Version: ", fromStringz(cast(const char*)glGetString(GL_VERSION)));
+        writeln("  GLSL Version: ", fromStringz(cast(const char*)glGetString(GL_SHADING_LANGUAGE_VERSION)));
         
         initialized = true;
     }
