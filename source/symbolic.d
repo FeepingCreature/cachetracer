@@ -260,22 +260,20 @@ unittest
     static assert(!value!(6, "m", "n").hasVariable("k"));
 }
 
-// Compile-time error tests (commented out, would fail compilation)
-/+
+// Compile-time error tests
 unittest
 {
     // These should fail at compile time:
     
     // Cannot divide by non-factor
-    // auto x = value!"n" / value!"m";
+    static assert(!__traits(compiles, { auto x = value!"n" / value!"m"; }));
     
     // Cannot divide with non-integer result
-    // auto y = value!5 / value!7;
+    static assert(!__traits(compiles, { auto y = value!5 / value!7; }));
     
     // Cannot add different symbolic values
-    // auto z = value!"n" + value!"m";
+    static assert(!__traits(compiles, { auto z = value!"n" + value!"m"; }));
     
     // Cannot add symbolic and constant
-    // auto w = value!(2, "n") + value!3;
+    static assert(!__traits(compiles, { auto w = value!(2, "n") + value!3; }));
 }
-+/
