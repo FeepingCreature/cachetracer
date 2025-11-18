@@ -526,12 +526,22 @@ class MatMulNode : OpNode  // output = a @ b
         auto a = savedData[0];
         auto b = savedData[1];
         
+        // For batched matmul, we transpose only the last 2 dimensions
+        size_t numDims = a.dims.length;
+        
+        // Create permutation for transpose: [...batch dims..., -1, -2] -> [...batch dims..., -2, -1]
+        size_t[] transposeAxes = new size_t[numDims];
+        foreach (i; 0 .. numDims - 2)
+            transposeAxes[i] = i;  // Keep batch dims in order
+        transposeAxes[$ - 2] = numDims - 1;  // Swap last two
+        transposeAxes[$ - 1] = numDims - 2;
+        
         // grad_a = grad_output @ b^T
-        auto bT = backend.permute(b, [1, 0]);
+        auto bT = backend.permute(b, transposeAxes);
         backend.matmul(gradInputs[0], gradOutput, bT);
         
         // grad_b = a^T @ grad_output
-        auto aT = backend.permute(a, [1, 0]);
+        auto aT = backend.permute(a, transposeAxes);
         backend.matmul(gradInputs[1], aT, gradOutput);
     }
     
@@ -541,11 +551,31 @@ class MatMulNode : OpNode  // output = a @ b
     override size_t[] outputShape(TensorView[] inputValues)
     {
         assert(inputValues.length == 2, "MatMul requires 2 inputs");
-        assert(inputValues[0].dims.length == 2, "MatMul requires 2D tensors");
-        assert(inputValues[1].dims.length == 2, "MatMul requires 2D tensors");
-        assert(inputValues[0].dims[1] == inputValues[1].dims[0], "Inner dimensions must match");
+        assert(inputValues[0].dims.length >= 2, "MatMul requires at least 2D tensors");
+        assert(inputValues[1].dims.length >= 2, "MatMul requires at least 2D tensors");
         
-        return [inputValues[0].dims[0], inputValues[1].dims[1]];
+        // Validate batch dimensions match
+        size_t numBatchDims = inputValues[0].dims.length - 2;
+        assert(inputValues[1].dims.length - 2 == numBatchDims, "Batch dimensions must match");
+        
+        foreach (i; 0 .. numBatchDims)
+        {
+            assert(inputValues[0].dims[i] == inputValues[1].dims[i], 
+                   "Batch dimension must match");
+        }
+        
+        // Validate matrix dimensions
+        assert(inputValues[0].dims[$ - 1] == inputValues[1].dims[$ - 2], 
+               "Inner dimensions must match");
+        
+        // Output shape: [...batch dims..., M, N]
+        size_t[] outputDims = new size_t[inputValues[0].dims.length];
+        foreach (i; 0 .. numBatchDims)
+            outputDims[i] = inputValues[0].dims[i];
+        outputDims[$ - 2] = inputValues[0].dims[$ - 2];  // M
+        outputDims[$ - 1] = inputValues[1].dims[$ - 1];  // N
+        
+        return outputDims;
     }
 }
 

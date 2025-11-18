@@ -543,17 +543,29 @@ class CPUBackend : Backend
         assert(output.elementSize == float.sizeof);
         assert(a.elementSize == float.sizeof);
         assert(b.elementSize == float.sizeof);
-        assert(a.dims.length == 2, "matmul requires 2D tensors");
-        assert(b.dims.length == 2, "matmul requires 2D tensors");
-        assert(output.dims.length == 2, "matmul output must be 2D");
+        assert(a.dims.length >= 2, "matmul requires at least 2D tensors");
+        assert(b.dims.length >= 2, "matmul requires at least 2D tensors");
+        assert(output.dims.length >= 2, "matmul output must be at least 2D");
         
-        size_t M = a.dims[0];
-        size_t K = a.dims[1];
-        size_t N = b.dims[1];
+        // Get matrix dimensions (last 2 dimensions)
+        size_t M = a.dims[$ - 2];
+        size_t K = a.dims[$ - 1];
+        size_t N = b.dims[$ - 1];
         
-        assert(b.dims[0] == K, "Inner dimensions must match");
-        assert(output.dims[0] == M, format!"Output rows must match a rows: %s[0] == %s"(output.dims, M));
-        assert(output.dims[1] == N, format!"Output cols must match b cols: %s[1] == %s"(output.dims, N));
+        assert(b.dims[$ - 2] == K, "Inner dimensions must match");
+        assert(output.dims[$ - 2] == M, format!"Output rows must match a rows: %s[$ - 2] == %s"(output.dims, M));
+        assert(output.dims[$ - 1] == N, format!"Output cols must match b cols: %s[$ - 1] == %s"(output.dims, N));
+        
+        // Validate batch dimensions match
+        size_t numBatchDims = a.dims.length - 2;
+        assert(b.dims.length - 2 == numBatchDims, "Batch dimensions must match");
+        assert(output.dims.length - 2 == numBatchDims, "Output batch dimensions must match");
+        
+        foreach (i; 0 .. numBatchDims)
+        {
+            assert(a.dims[i] == b.dims[i], format!"Batch dimension %s must match: %s vs %s"(i, a.dims[i], b.dims[i]));
+            assert(output.dims[i] == a.dims[i], format!"Output batch dimension %s must match: %s vs %s"(i, output.dims[i], a.dims[i]));
+        }
         
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto aData = cast(float*)buffers[a.buffer.id].ptr;
@@ -562,20 +574,50 @@ class CPUBackend : Backend
         // Zero output first
         zero(output);
         
-        // Naive matrix multiplication (can optimize later)
-        foreach (i; 0 .. M)
+        // Calculate number of batches
+        size_t numBatches = 1;
+        foreach (i; 0 .. numBatchDims)
+            numBatches *= a.dims[i];
+        
+        // Perform batched matrix multiplication
+        foreach (batch; 0 .. numBatches)
         {
-            foreach (j; 0 .. N)
+            // Calculate batch indices
+            size_t[] batchIndices = new size_t[numBatchDims];
+            size_t temp = batch;
+            foreach_reverse (i; 0 .. numBatchDims)
             {
-                float sum = 0.0f;
-                foreach (k; 0 .. K)
+                batchIndices[i] = temp % a.dims[i];
+                temp /= a.dims[i];
+            }
+            
+            // Calculate batch offsets
+            size_t aBatchOffset = a.offset;
+            size_t bBatchOffset = b.offset;
+            size_t outBatchOffset = output.offset;
+            
+            foreach (i; 0 .. numBatchDims)
+            {
+                aBatchOffset += batchIndices[i] * a.strides[i];
+                bBatchOffset += batchIndices[i] * b.strides[i];
+                outBatchOffset += batchIndices[i] * output.strides[i];
+            }
+            
+            // Matrix multiplication for this batch
+            foreach (i; 0 .. M)
+            {
+                foreach (j; 0 .. N)
                 {
-                    size_t aIdx = a.offset + i * a.strides[0] + k * a.strides[1];
-                    size_t bIdx = b.offset + k * b.strides[0] + j * b.strides[1];
-                    sum += aData[aIdx] * bData[bIdx];
+                    float sum = 0.0f;
+                    foreach (k; 0 .. K)
+                    {
+                        size_t aIdx = aBatchOffset + i * a.strides[$ - 2] + k * a.strides[$ - 1];
+                        size_t bIdx = bBatchOffset + k * b.strides[$ - 2] + j * b.strides[$ - 1];
+                        sum += aData[aIdx] * bData[bIdx];
+                    }
+                    size_t outIdx = outBatchOffset + i * output.strides[$ - 2] + j * output.strides[$ - 1];
+                    outData[outIdx] = sum;
                 }
-                size_t outIdx = output.offset + i * output.strides[0] + j * output.strides[1];
-                outData[outIdx] = sum;
             }
         }
     }

@@ -329,3 +329,63 @@ unittest
     backend.free(gradOutputBuffer);
     backend.free(gradInputBuffer);
 }
+
+@("MatMulNode batched forward pass")
+unittest
+{
+    auto backend = new CPUBackend();
+    
+    // Create batched inputs: (2, 3, 4) @ (2, 4, 5) -> (2, 3, 5)
+    // Batch 0: [[1,2,3,4], [5,6,7,8], [9,10,11,12]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]
+    // Batch 1: [[1,1,1,1], [2,2,2,2], [3,3,3,3]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]
+    
+    auto aBuffer = backend.allocate(24 * float.sizeof);  // 2*3*4
+    auto aView = TensorView(aBuffer, [2UL, 3UL, 4UL].idup, [12UL, 4UL, 1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(aBuffer, [
+        // Batch 0
+        1.0f, 2.0f, 3.0f, 4.0f,
+        5.0f, 6.0f, 7.0f, 8.0f,
+        9.0f, 10.0f, 11.0f, 12.0f,
+        // Batch 1
+        1.0f, 1.0f, 1.0f, 1.0f,
+        2.0f, 2.0f, 2.0f, 2.0f,
+        3.0f, 3.0f, 3.0f, 3.0f
+    ]);
+    
+    auto bBuffer = backend.allocate(40 * float.sizeof);  // 2*4*5
+    auto bView = TensorView(bBuffer, [2UL, 4UL, 5UL].idup, [20UL, 5UL, 1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(bBuffer, [
+        // Batch 0 - identity-like matrix (first 4 columns)
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        // Batch 1 - same
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f
+    ]);
+    
+    auto outputBuffer = backend.allocate(30 * float.sizeof);  // 2*3*5
+    auto outputView = TensorView(outputBuffer, [2UL, 3UL, 5UL].idup, [15UL, 5UL, 1UL].idup, 0, float.sizeof);
+    
+    auto matmulNode = new MatMulNode();
+    matmulNode.forward(backend, outputView, [aView, bView]);
+    
+    auto result = cast(float[])backend.download(outputBuffer, 30 * float.sizeof);
+    
+    // Batch 0 result: first 4 columns of a, last column zeros
+    result[0..5].should.equal([1.0f, 2.0f, 3.0f, 4.0f, 0.0f]);
+    result[5..10].should.equal([5.0f, 6.0f, 7.0f, 8.0f, 0.0f]);
+    result[10..15].should.equal([9.0f, 10.0f, 11.0f, 12.0f, 0.0f]);
+    
+    // Batch 1 result: first 4 columns of a, last column zeros
+    result[15..20].should.equal([1.0f, 1.0f, 1.0f, 1.0f, 0.0f]);
+    result[20..25].should.equal([2.0f, 2.0f, 2.0f, 2.0f, 0.0f]);
+    result[25..30].should.equal([3.0f, 3.0f, 3.0f, 3.0f, 0.0f]);
+    
+    backend.free(aBuffer);
+    backend.free(bBuffer);
+    backend.free(outputBuffer);
+}
