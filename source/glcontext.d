@@ -87,8 +87,8 @@ class GLContext
             throw new Exception("Failed to make EGL context current");
         }
         
-        // OpenGL functions are loaded automatically via ImportC
-        // Just verify we have the version we need
+        // OpenGL functions are available via GL_GLEXT_PROTOTYPES
+        // Verify we have the version we need
         auto versionStr = fromStringz(cast(const char*)glGetString(GL_VERSION));
         writeln("  OpenGL Version String: ", versionStr);
         
