@@ -7,13 +7,13 @@
     "targetType": "executable",
     "sourcePaths": ["source"],
     "importPaths": ["source"],
+    "libs": ["GL", "EGL"],
     "dependencies": {
         "dshould": "*",
         "unit-threaded": "*",
         "bindbc-opengl": "~>1.1.0"
     },
     "versions": ["GL_43"],
-    "libs": ["EGL"],
     "configurations": [
         {
             "name": "application",
