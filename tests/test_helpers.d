@@ -1,7 +1,7 @@
 /**
  * Test helpers and fixtures for OpGraph testing.
  */
-module tests.test_helpers;
+module test_helpers;
 
 import backend;
 import opgraph;

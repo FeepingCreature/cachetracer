@@ -21,9 +21,12 @@
         {
             "name": "unittest",
             "targetType": "executable",
+            "targetPath": "bin",
             "sourcePaths": ["source", "tests"],
             "importPaths": ["source", "tests"],
-            "mainSourceFile": "tests/ut_main.d",
+            "preBuildCommands": ["mkdir -p bin && $DUB run --compiler=$$DC unit-threaded -c gen_ut_main -- -f bin/ut_main.d"],
+            "mainSourceFile": "bin/ut_main.d",
+            "excludedSourceFiles": ["source/app.d"],
             "dependencies": {
                 "unit-threaded": "*"
             }

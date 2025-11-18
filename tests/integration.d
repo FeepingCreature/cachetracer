@@ -3,7 +3,7 @@
  * 
  * These tests verify that different components work together correctly.
  */
-module tests.integration;
+module integration;
 
 import std.stdio;
 import builder;

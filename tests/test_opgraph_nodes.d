@@ -1,13 +1,13 @@
 /**
  * Unit tests for individual OpGraph nodes.
  */
-module tests.test_opgraph_nodes;
+module test_opgraph_nodes;
 
 import std.stdio;
 import dshould;
 import backend;
 import opgraph;
-import tests.test_helpers;
+import test_helpers;
 
 @("ParameterNode forward pass")
 unittest
