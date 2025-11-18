@@ -47,6 +47,7 @@ unittest
     builder.upload(w2, [0.3f, -0.5f, 0.4f, -0.2f]);
     
     // Build computation graph: (x @ w1) -> relu -> (@ w2) -> (- y) -> (^2)
+    pragma(msg, x.shape, " @ ", w1.shape);
     auto h1 = builder.matmul(x, w1);        // (4, 2) @ (2, 4) -> (4, 4)
     auto a1 = builder.relu(h1);             // (4, 4)
     auto pred = builder.matmul(a1, w2);     // (4, 4) @ (4, 1) -> (4, 1)

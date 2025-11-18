@@ -39,12 +39,16 @@ import std.meta;
 struct TypedParameter(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
+    import std.format : format;
+
     alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
     enum size_t rank = Rank!Shapes;
-    
+    static enum string ToString(alias a) = a.toString;
+    enum string shape = format!"<%-(%s, %)>"([staticMap!(ToString, ShapeTypes)]);
+
     ParameterNode node;
-    
+
     /**
      * Get runtime dimensions.
      */
