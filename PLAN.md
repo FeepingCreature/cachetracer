@@ -18,35 +18,36 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 
 ---
 
-## Stage 0: Symbolic Type System (PREREQUISITE)
+## Stage 0: Symbolic Type System (PREREQUISITE) ✅ COMPLETE
 
 **See PREP_PLAN.md for full details**
 
-### 0.1 Compile-Time Symbolic Math
+### 0.1 Compile-Time Symbolic Math ✅
 **File**: `source/symbolic.d`
 
-- [ ] `struct Value(Args...)` - Symbolic value type
+- [x] `struct Value(Args...)` - Symbolic value type
   - Integer literals: `Value!5`
   - String variables: `Value!"batch"`
   - Products: `Value!(4, "n", "m")`
   - Canonical form normalization
   
-- [ ] Arithmetic operations
+- [x] Arithmetic operations
   - Multiplication: `Value!2 * Value!"n"` → `Value!(2, "n")`
   - Division with cancellation: `Value!(4, "n") / Value!"n"` → `Value!4`
   - Addition (equal types only): `Value!(2, "n") + Value!(3, "n")` → `Value!(5, "n")`
   - Compile-time errors for invalid operations
 
-- [ ] Helper functions
-  - `substitute(string var, int value)` - Replace variable with constant
+- [x] Helper functions
   - `hasVariable(string var)` - Check variable presence
   - `coefficient()` - Extract integer coefficient
+  - `variables()` - Get variable list
+  - `toString()` - String representation
 
-### 0.2 Testing
-- [ ] Unit tests for all operations
-- [ ] Test canonical form normalization
-- [ ] Test compile-time error cases
-- [ ] Integration tests with template constraints
+### 0.2 Testing ✅
+- [x] Unit tests for all operations
+- [x] Test canonical form normalization
+- [x] Test compile-time error cases
+- [x] Integration tests with template constraints
 
 ## Stage 1: Tensor Abstraction & Core Infrastructure
 
@@ -59,26 +60,27 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 ### 1.2 Tensor Type System
 **File**: `source/tensor.d`
 
-- [ ] `struct Tensor(T, Shapes...)` - Owning tensor with compile-time shape checking
+- [x] `struct Tensor(T, Shapes...)` - Owning tensor with compile-time shape checking
   - `Shapes` is a tuple of `Value` types (from symbolic.d)
-  - Example: `Tensor!(float, Value!"batch", Value!784, Value!10)`
-  - OpenGL buffer handle (SSBO)
+  - Example: `Tensor!(float, value!"batch", value!784, value!10)`
+  - CPU data storage (OpenGL buffer in Stage 1.4)
   - Allocation/deallocation
-  - Host<->Device transfer
   - Compile-time shape validation
 
-- [ ] `struct TensorView(T, Shapes...)` - Non-owning view
-  - Same shape system as Tensor
-  - Buffer reference (no ownership)
-  - Stride/offset information for views
-  - CTFE index string generation for shader code
-
-- [ ] Runtime shape information
-  - `size_t[N] runtimeDims` - Actual runtime dimensions (for symbolic variables)
+- [x] Runtime shape information
+  - `size_t[N] dims` - Actual runtime dimensions (for symbolic variables)
   - `size_t[N] strides` - Stride array
   - `size_t offset` - Offset for views
   - Total size calculation
   - Contiguity checking
+  - Linear indexing
+  - Element access
+
+- [ ] `struct TensorView(T, Shapes...)` - Non-owning view (TODO)
+  - Same shape system as Tensor
+  - Buffer reference (no ownership)
+  - Stride/offset information for views
+  - CTFE index string generation for shader code
 
 ### 1.3 Index Calculation & Shader Code Generation
 **File**: `source/indexing.d`
