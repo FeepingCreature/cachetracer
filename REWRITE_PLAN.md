@@ -593,45 +593,54 @@ foreach (epoch; 0 .. 100) {
 
 ## Implementation Order
 
-### Phase 1: Refactor Backend (Week 1)
-- [ ] Keep backend interface unchanged (already mutating)
-- [ ] Ensure all operations write to output buffer
-- [ ] Add any missing operations (scalar ops, etc.)
-- [ ] Test backend in isolation
+### Phase 1: Refactor Backend ✅ COMPLETE
+- [x] Keep backend interface unchanged (already mutating)
+- [x] Ensure all operations write to output buffer
+- [x] Add `uploadFloats` helper
+- [x] Test backend in isolation
 
-### Phase 2: Implement OpGraph (Week 1-2)
-- [ ] Create `OpNode` base class
-- [ ] Implement `ParameterNode`
-- [ ] Implement operation nodes: `AddNode`, `MulNode`, `ExpNode`, etc.
-- [ ] Add `needsSavedInputs()` / `needsSavedOutput()` flags
-- [ ] Test each operation's forward/backward in isolation
+### Phase 2: Implement OpGraph ✅ COMPLETE
+- [x] Create `OpNode` base class
+- [x] Implement `ParameterNode`
+- [x] Implement operation nodes: `AddNode`, `MulNode`, `NegNode`, `ExpNode`
+- [x] Add `needsSavedInputs()` / `needsSavedOutput()` flags
+- [x] Test each operation's forward/backward in isolation
 
-### Phase 3: Implement Evaluator (Week 2)
-- [ ] Implement `topologicalOrder()`
-- [ ] Implement `evaluateForward()` with caching
-- [ ] Implement `backward()` with gradient accumulation
-- [ ] Test with simple graphs (single op, chain, diamond)
-- [ ] Test gradient accumulation (multiple consumers)
+### Phase 3: Implement Evaluator ✅ COMPLETE
+- [x] Implement `topologicalOrder()`
+- [x] Implement `evaluateForward()` with caching
+- [x] Implement `backward()` with gradient accumulation
+- [x] Test with simple graphs (single op, chain, diamond)
+- [x] Test gradient accumulation (multiple consumers)
+- [x] Fix root gradient initialization bug
 
-### Phase 4: Refactor TypedBuilder (Week 2-3)
+### Phase 4: Add Remaining Operations (IN PROGRESS)
+- [ ] Implement `SubNode`, `DivNode`
+- [ ] Implement `LogNode`, `SqrtNode`
+- [ ] Fix `ReluNode` backward (needs masking operation)
+- [ ] Implement reduce operations (`SumNode`, `MaxNode`)
+- [ ] Add numerical gradient checking utility
+- [ ] Test all operations with gradient checking
+
+### Phase 5: Refactor TypedBuilder (NEXT)
 - [ ] Create typed wrapper structs
 - [ ] Implement graph construction methods
 - [ ] Ensure compile-time shape checking still works
 - [ ] Update all operation methods
 
-### Phase 5: Implement Optimizer (Week 3)
+### Phase 6: Implement Optimizer (NEXT)
 - [ ] Create `Optimizer` interface
 - [ ] Implement `SGD`
 - [ ] Test parameter updates
 - [ ] Add `Adam` (optional)
 
-### Phase 6: Integration Testing (Week 3-4)
+### Phase 7: Integration Testing (NEXT)
 - [ ] Test full training loop
 - [ ] Gradient checking (numerical vs analytical)
 - [ ] Train simple network (XOR, linear regression)
 - [ ] Performance testing
 
-### Phase 7: Cleanup (Week 4)
+### Phase 8: Cleanup (FUTURE)
 - [ ] Remove old code
 - [ ] Update documentation
 - [ ] Add examples

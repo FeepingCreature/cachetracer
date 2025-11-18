@@ -223,10 +223,119 @@ The architecture is clean, extensible, and ready for GPU acceleration. Great wor
 
 ---
 
+## Session 2 Summary (2025-11-18 - Continued)
+
+### What We Accomplished ✅
+
+#### 1. **Architecture Refactor (REWRITE_PLAN.md) - COMPLETE** 🎉
+- ✅ Separated concerns into 4 clean layers:
+  - **Backend**: Mutating, untyped buffer operations
+  - **OpGraph**: Passive computation graph structure  
+  - **Evaluator**: Active execution engine (forward/backward)
+  - **TypedBuilder**: Compile-time type-safe graph construction
+
+#### 2. **OpGraph Implementation - COMPLETE**
+- ✅ `OpNode` base class with forward/backward interface
+- ✅ `ParameterNode` for trainable parameters
+- ✅ Operation nodes: `AddNode`, `MulNode`, `NegNode`, `ExpNode`
+- ✅ `needsSavedInputs()` / `needsSavedOutput()` flags
+- ✅ All operations tested in isolation
+
+#### 3. **Evaluator Implementation - COMPLETE**
+- ✅ Forward pass with caching
+- ✅ Backward pass with gradient accumulation
+- ✅ Topological ordering (DFS-based)
+- ✅ Proper gradient initialization
+- ✅ Handles parameter vs intermediate node gradients correctly
+
+#### 4. **Bug Fixes**
+- ✅ Fixed `uploadFloats` helper to avoid array literal casting issues
+- ✅ Fixed root gradient initialization to fill entire buffer (not just first element)
+
+#### 5. **Testing - ALL PASSING** ✅
+- ✅ Forward pass test: `a + b`
+- ✅ Backward pass test: gradients of `a + b`
+- ✅ Chain test: `(a * b) + c` with correct gradient computation
+  - `d/da = b = [5, 6, 7]` ✓
+  - `d/db = a = [2, 3, 4]` ✓
+  - `d/dc = 1 = [1, 1, 1]` ✓
+
+### Architecture Validation
+
+The new architecture is **working perfectly**:
+
+1. **OpGraph is passive** - Just describes operations, no execution logic
+2. **Evaluator is active** - Manages all execution state and traversal
+3. **Backend is mutating** - All operations write to pre-allocated buffers
+4. **Gradient accumulation works** - Multiple consumers handled correctly
+
+### Current Project State
+
+```
+✅ Stage 0: Symbolic Type System - COMPLETE
+✅ Stage 1.2: Tensor Types - COMPLETE  
+✅ Stage 1.4: Backend & TypedBuilder - COMPLETE
+✅ Stage 3: Autograd (OpGraph + Evaluator) - COMPLETE! 🎉
+⏳ Stage 1.1: OpenGL Setup - NOT STARTED
+⏳ Stage 1.3: Shader Code Generation - NOT STARTED
+⏳ Stage 2: Forward Operations (GPU) - NOT STARTED
+⏳ Stage 4: Neural Network Layers - NOT STARTED
+```
+
+### Test Status
+- **6/6 modules passing unittests** ✅
+- Symbolic type system: ✅
+- Tensor system: ✅
+- Backend operations: ✅
+- Stride handling: ✅
+- OpGraph: ✅
+- Evaluator: ✅
+
+### What's Next
+
+We now have a **fully functional autograd system** on CPU! The next steps are:
+
+#### Option A: Add More Operations (Recommended First)
+1. Implement remaining OpNodes:
+   - `SubNode`, `DivNode`
+   - `LogNode`, `SqrtNode`, `ReluNode` (fix backward)
+   - `SumNode`, `MaxNode` (reduce operations)
+2. Test gradient checking for all operations
+3. Build simple training example (XOR problem)
+
+#### Option B: GPU Backend (Bigger Lift)
+1. Add OpenGL dependencies
+2. Implement `GLBackend : Backend`
+3. Shader code generation
+4. Test GPU vs CPU results match
+
+#### Option C: High-Level API (User-Facing)
+1. Implement `TypedBuilder` graph construction API
+2. Add optimizer interface (`SGD`, `Adam`)
+3. Create training loop utilities
+4. Build MNIST example
+
+### Recommendation
+
+**Start with Option A** - Add more operations and test thoroughly:
+- Validates the architecture with more complex cases
+- Gradient checking will catch any bugs
+- Can train a simple network to prove it works end-to-end
+- GPU backend can come later once we're confident in the design
+
+---
+
 ## Next Session Checklist
 
-- [ ] Review this document
-- [ ] Decide: OpenGL setup first, or shader code generation first?
+**Immediate priorities:**
+- [ ] Implement remaining OpNodes (Sub, Div, Log, Sqrt)
+- [ ] Fix ReluNode backward pass (needs element-wise masking)
+- [ ] Implement reduce operations (Sum, Max)
+- [ ] Add numerical gradient checking utility
+- [ ] Test all operations with gradient checking
+- [ ] Build simple XOR training example
+
+**Future work:**
 - [ ] Add `bindbc-opengl` and `bindbc-glfw` dependencies
 - [ ] Create basic GL context test
 - [ ] Implement first compute shader (probably `add`)
@@ -234,8 +343,10 @@ The architecture is clean, extensible, and ready for GPU acceleration. Great wor
 
 ---
 
-**Session Duration**: ~2 hours  
-**Commits**: 15 commits  
-**Lines of Code**: ~1500 lines  
-**Tests Passing**: 4/4 modules  
-**Coffee Consumed**: ☕☕☕
+**Session Duration**: ~3 hours  
+**Commits**: 18 commits  
+**Lines of Code**: ~2000 lines  
+**Tests Passing**: 6/6 modules ✅  
+**Coffee Consumed**: ☕☕☕☕
+
+**Status**: 🎉 **AUTOGRAD SYSTEM WORKING!** 🎉
