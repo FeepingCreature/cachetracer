@@ -328,17 +328,19 @@ We now have a **fully functional autograd system** on CPU! The next steps are:
 ## Next Session Checklist
 
 **Immediate priorities:**
-- [ ] Implement remaining OpNodes (Sub, Div, Log, Sqrt)
-- [ ] Fix ReluNode backward pass (needs element-wise masking)
-- [ ] Implement reduce operations (Sum, Max)
+- [x] Implement remaining OpNodes (Sub, Div, Log, Sqrt) ✅
+- [x] Fix ReluNode backward pass (needs element-wise masking) ✅
+- [x] Implement reduce operations (Sum, Max) ✅
+- [x] Implement batched matrix multiplication ✅
 - [ ] Add numerical gradient checking utility
 - [ ] Test all operations with gradient checking
-- [ ] Build simple XOR training example
 
-**Future work:**
-- [ ] Add `bindbc-opengl` and `bindbc-glfw` dependencies
-- [ ] Create basic GL context test
-- [ ] Implement first compute shader (probably `add`)
+**GPU Backend (In Progress):**
+- [x] Add `bindbc-opengl` and `bindbc-glfw` dependencies ✅
+- [x] Create GLContext wrapper ✅
+- [x] Create ComputeShader wrapper ✅
+- [ ] Implement GLBackend : Backend
+- [ ] Implement first compute shader operation (add)
 - [ ] Verify GPU results match CPU backend
 
 ---
@@ -350,6 +352,38 @@ We now have a **fully functional autograd system** on CPU! The next steps are:
 **Coffee Consumed**: ☕☕☕☕
 
 **Status**: 🎉 **ARCHITECTURE REFACTOR COMPLETE! XOR TRAINING WORKS!** 🎉
+
+---
+
+## Session 4 Summary (2025-11-18 - GPU Backend Setup)
+
+### What We Accomplished ✅
+
+#### 1. **Batched Matrix Multiplication** 🎉
+- ✅ Extended matmul to support N-D tensors (N >= 2)
+- ✅ Batch dimensions handled correctly
+- ✅ Backward pass updated for batched operations
+- ✅ Tests passing for batched matmul
+
+#### 2. **OpenGL Infrastructure Setup** 🎉
+- ✅ Added bindbc-opengl and bindbc-glfw dependencies
+- ✅ Created GLContext wrapper for headless compute context
+- ✅ Created ComputeShader wrapper for shader compilation/dispatch
+- ✅ Basic tests for GL context creation and shader compilation
+
+### Next Steps
+
+**Immediate (GLBackend Implementation):**
+1. Create GLBackend class implementing Backend interface
+2. Implement SSBO buffer management (allocate/free/upload/download)
+3. Implement first operation (add) using compute shader
+4. Test GPU vs CPU results match
+5. Implement remaining operations on GPU
+
+**Then (Optimization):**
+6. Shader caching (avoid recompilation)
+7. Kernel fusion opportunities
+8. Performance benchmarking
 
 ---
 

@@ -9,8 +9,11 @@
     "importPaths": ["source"],
     "dependencies": {
         "dshould": "*",
-        "unit-threaded": "*"
+        "unit-threaded": "*",
+        "bindbc-opengl": "~>1.1.0",
+        "bindbc-glfw": "~>1.1.0"
     },
+    "versions": ["GL_43", "GLFW_33"],
     "configurations": [
         {
             "name": "application",

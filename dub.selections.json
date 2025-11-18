@@ -1,6 +1,9 @@
 {
 	"fileVersion": 1,
 	"versions": {
+		"bindbc-glfw": "1.1.1",
+		"bindbc-loader": "1.1.5",
+		"bindbc-opengl": "1.1.1",
 		"dshould": "1.7.2",
 		"prettyprint": "1.0.9",
 		"unit-threaded": "2.2.3"
