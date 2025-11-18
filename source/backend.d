@@ -292,7 +292,8 @@ class CPUBackend : Backend
     
     void copy(TensorView dst, TensorView src)
     {
-        assert(dst.totalSize() == src.totalSize());
+        assert(dst.totalSize() == src.totalSize(), format!"copying from %s to %s: sizes do not match, %s to %s"(
+                src.dims, dst.dims, src.totalSize, dst.totalSize));
         assert(dst.elementSize == src.elementSize);
         assert(dst.elementSize == float.sizeof, "Only float supported for now");
         

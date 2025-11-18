@@ -216,14 +216,28 @@ class Evaluator
                 inputValues[i] = evaluateForward(input);
             }
             
-            // Allocate output buffer
-            // For now, assume output has same shape as first input
-            // TODO: Proper shape inference
-            auto outputBuffer = backend.allocate(inputValues[0].totalSize() * inputValues[0].elementSize);
+            // Allocate output buffer with correct shape
+            auto outputDims = node.outputShape(inputValues);
+            
+            // Calculate strides
+            size_t[] outputStrides = new size_t[outputDims.length];
+            if (outputDims.length > 0)
+            {
+                outputStrides[$ - 1] = 1;
+                foreach_reverse (i; 0 .. outputDims.length - 1)
+                    outputStrides[i] = outputStrides[i + 1] * outputDims[i + 1];
+            }
+            
+            // Calculate total size
+            size_t totalSize = 1;
+            foreach (dim; outputDims)
+                totalSize *= dim;
+            
+            auto outputBuffer = backend.allocate(totalSize * inputValues[0].elementSize);
             result = TensorView(
                 outputBuffer,
-                inputValues[0].dims,
-                inputValues[0].strides,
+                outputDims.idup,
+                outputStrides.idup,
                 0,
                 inputValues[0].elementSize
             );

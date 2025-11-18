@@ -65,6 +65,12 @@ abstract class OpNode
      * Does this operation need to save its output for backward pass?
      */
     abstract bool needsSavedOutput();
+    
+    /**
+     * Compute output shape given input shapes.
+     * Returns the dimensions array for the output tensor.
+     */
+    abstract size_t[] outputShape(TensorView[] inputValues);
 }
 
 /**
@@ -104,6 +110,12 @@ class ParameterNode : OpNode
     
     override bool needsSavedInputs() { return false; }
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 0, "Parameter node has no inputs");
+        return data.dims.dup;
+    }
 }
 
 /**
@@ -135,6 +147,12 @@ class AddNode : OpNode
     
     override bool needsSavedInputs() { return false; }
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "Add requires 2 inputs");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -169,6 +187,12 @@ class MulNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need both inputs
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "Mul requires 2 inputs");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -199,6 +223,12 @@ class NegNode : OpNode
     
     override bool needsSavedInputs() { return false; }
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Neg requires 1 input");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -232,6 +262,12 @@ class ExpNode : OpNode
     
     override bool needsSavedInputs() { return false; }
     override bool needsSavedOutput() { return true; }  // Need output exp(x)
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Exp requires 1 input");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -263,6 +299,12 @@ class SubNode : OpNode
     
     override bool needsSavedInputs() { return false; }
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "Sub requires 2 inputs");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -331,6 +373,12 @@ class DivNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need both a and b
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "Div requires 2 inputs");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -364,6 +412,12 @@ class LogNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need input
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Log requires 1 input");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -414,6 +468,12 @@ class SqrtNode : OpNode
     
     override bool needsSavedInputs() { return false; }
     override bool needsSavedOutput() { return true; }  // Need output sqrt(x)
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sqrt requires 1 input");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -448,6 +508,12 @@ class ReluNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need input for comparison
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Relu requires 1 input");
+        return inputValues[0].dims.dup;
+    }
 }
 
 /**
@@ -488,6 +554,21 @@ class SumNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need input shape
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sum requires 1 input");
+        assert(axis < inputValues[0].dims.length, "Axis out of bounds");
+        
+        size_t[] outputDims;
+        outputDims.reserve(inputValues[0].dims.length - 1);
+        foreach (i; 0 .. inputValues[0].dims.length)
+        {
+            if (i != axis)
+                outputDims ~= inputValues[0].dims[i];
+        }
+        return outputDims;
+    }
 }
 
 /**
@@ -528,6 +609,21 @@ class MaxNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need input for comparison
     override bool needsSavedOutput() { return true; }  // Need output for comparison
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Max requires 1 input");
+        assert(axis < inputValues[0].dims.length, "Axis out of bounds");
+        
+        size_t[] outputDims;
+        outputDims.reserve(inputValues[0].dims.length - 1);
+        foreach (i; 0 .. inputValues[0].dims.length)
+        {
+            if (i != axis)
+                outputDims ~= inputValues[0].dims[i];
+        }
+        return outputDims;
+    }
 }
 
 /**
@@ -572,6 +668,16 @@ class MatMulNode : OpNode
     
     override bool needsSavedInputs() { return true; }  // Need both a and b
     override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "MatMul requires 2 inputs");
+        assert(inputValues[0].dims.length == 2, "MatMul requires 2D tensors");
+        assert(inputValues[1].dims.length == 2, "MatMul requires 2D tensors");
+        assert(inputValues[0].dims[1] == inputValues[1].dims[0], "Inner dimensions must match");
+        
+        return [inputValues[0].dims[0], inputValues[1].dims[1]];
+    }
 }
 
 // Smoke test - detailed tests are in tests/test_opgraph_nodes.d
