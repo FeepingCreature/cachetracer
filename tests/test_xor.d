@@ -33,21 +33,20 @@ unittest
     auto xBuffer = backend.allocate(8 * float.sizeof);
     auto xView = TensorView(xBuffer, [4UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
     backend.uploadFloats(xBuffer, xData);
-    // Create dummy gradient buffer for input (won't be used, but needed for ParameterNode)
+    // Create input node (doesn't require gradients)
     auto xGradBuffer = backend.allocate(8 * float.sizeof);
     auto xGradView = TensorView(xGradBuffer, [4UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
     backend.zero(xGradView);
-    auto xNode = new ParameterNode(xView, xGradView);
+    auto xNode = new ParameterNode(xView, xGradView, false);  // requiresGrad = false
     
-    // Create target buffer
+    // Create target buffer (doesn't require gradients)
     auto yBuffer = backend.allocate(4 * float.sizeof);
     auto yView = TensorView(yBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
     backend.uploadFloats(yBuffer, yData);
-    // Create dummy gradient buffer for target (won't be used, but needed for ParameterNode)
     auto yGradBuffer = backend.allocate(4 * float.sizeof);
     auto yGradView = TensorView(yGradBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
     backend.zero(yGradView);
-    auto yNode = new ParameterNode(yView, yGradView);
+    auto yNode = new ParameterNode(yView, yGradView, false);  // requiresGrad = false
     
     // Create network parameters
     // Hidden layer: 2 -> 4
@@ -58,7 +57,7 @@ unittest
     // Initialize with small random values (simplified - just use fixed values)
     backend.uploadFloats(w1Buffer, [0.5f, -0.3f, 0.2f, 0.4f, -0.1f, 0.6f, -0.4f, 0.3f]);
     backend.zero(w1GradView);
-    auto w1 = new ParameterNode(w1View, w1GradView);
+    auto w1 = new ParameterNode(w1View, w1GradView, true);  // requiresGrad = true
     
     // Output layer: 4 -> 1
     auto w2Buffer = backend.allocate(4 * float.sizeof);
@@ -67,7 +66,7 @@ unittest
     auto w2GradView = TensorView(w2GradBuffer, [4UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
     backend.uploadFloats(w2Buffer, [0.3f, -0.5f, 0.4f, -0.2f]);
     backend.zero(w2GradView);
-    auto w2 = new ParameterNode(w2View, w2GradView);
+    auto w2 = new ParameterNode(w2View, w2GradView, true);  // requiresGrad = true
     
     // Build network: x @ w1 -> relu -> @ w2
     auto h1Node = new MatMulNode();

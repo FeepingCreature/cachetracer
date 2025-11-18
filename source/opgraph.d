@@ -83,11 +83,13 @@ class ParameterNode : OpNode
 {
     TensorView data;  // Persistent parameter buffer
     TensorView grad;  // Persistent gradient buffer
+    bool requiresGrad;  // Whether to compute gradients for this parameter
     
-    this(TensorView data, TensorView grad)
+    this(TensorView data, TensorView grad, bool requiresGrad = true)
     {
         this.data = data;
         this.grad = grad;
+        this.requiresGrad = requiresGrad;
         this.inputs = [];  // Leaf node - no inputs
     }
     

@@ -138,6 +138,10 @@ class Evaluator
             {
                 if (auto param = cast(ParameterNode)input)
                 {
+                    // Skip if this parameter doesn't require gradients
+                    if (!param.requiresGrad)
+                        continue;
+                    
                     // Accumulate into parameter's persistent gradient buffer
                     // First, check if grad buffer is initialized
                     if (param.grad.buffer.id == 0)
