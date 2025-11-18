@@ -614,11 +614,11 @@ foreach (epoch; 0 .. 100) {
 - [x] Test gradient accumulation (multiple consumers)
 - [x] Fix root gradient initialization bug
 
-### Phase 4: Add Remaining Operations (IN PROGRESS)
-- [ ] Implement `SubNode`, `DivNode`
-- [ ] Implement `LogNode`, `SqrtNode`
-- [ ] Fix `ReluNode` backward (needs masking operation)
-- [ ] Implement reduce operations (`SumNode`, `MaxNode`)
+### Phase 4: Add Remaining Operations ✅ COMPLETE
+- [x] Implement `SubNode`, `DivNode`
+- [x] Implement `LogNode`, `SqrtNode`
+- [x] Fix `ReluNode` backward (needs masking operation)
+- [x] Implement reduce operations (`SumNode`, `MaxNode`)
 - [ ] Add numerical gradient checking utility
 - [ ] Test all operations with gradient checking
 
