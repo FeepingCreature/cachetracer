@@ -100,3 +100,78 @@ unittest
     a.cleanup(backend);
     output.cleanup(backend);
 }
+
+@("SubNode forward pass")
+unittest
+{
+    auto backend = new CPUBackend();
+    auto a = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+    auto b = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+    auto output = TestOutput.create(backend, 5);
+    
+    auto sub = new SubNode();
+    sub.forward(backend, output.view, [a.dataView, b.dataView]);
+    
+    auto result = output.download(backend);
+    result.should.equal([9.0f, 18.0f, 27.0f, 36.0f, 45.0f]);
+    
+    a.cleanup(backend);
+    b.cleanup(backend);
+    output.cleanup(backend);
+}
+
+@("DivNode forward pass")
+unittest
+{
+    auto backend = new CPUBackend();
+    auto a = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+    auto b = TestParam.create(backend, 5, [2.0f, 4.0f, 5.0f, 8.0f, 10.0f]);
+    auto output = TestOutput.create(backend, 5);
+    
+    auto div = new DivNode();
+    div.forward(backend, output.view, [a.dataView, b.dataView]);
+    
+    auto result = output.download(backend);
+    result.should.equal([5.0f, 5.0f, 6.0f, 5.0f, 5.0f]);
+    
+    a.cleanup(backend);
+    b.cleanup(backend);
+    output.cleanup(backend);
+}
+
+@("LogNode forward pass")
+unittest
+{
+    auto backend = new CPUBackend();
+    auto a = TestParam.create(backend, 3, [1.0f, 2.718281828f, 7.389056099f]);
+    auto output = TestOutput.create(backend, 3);
+    
+    auto logNode = new LogNode();
+    logNode.forward(backend, output.view, [a.dataView]);
+    
+    auto result = output.download(backend);
+    import std.math : log;
+    result[0].should.be.approximately(0.0f, error=1e-5);
+    result[1].should.be.approximately(1.0f, error=1e-5);
+    result[2].should.be.approximately(2.0f, error=1e-5);
+    
+    a.cleanup(backend);
+    output.cleanup(backend);
+}
+
+@("SqrtNode forward pass")
+unittest
+{
+    auto backend = new CPUBackend();
+    auto a = TestParam.create(backend, 4, [1.0f, 4.0f, 9.0f, 16.0f]);
+    auto output = TestOutput.create(backend, 4);
+    
+    auto sqrtNode = new SqrtNode();
+    sqrtNode.forward(backend, output.view, [a.dataView]);
+    
+    auto result = output.download(backend);
+    result.should.equal([1.0f, 2.0f, 3.0f, 4.0f]);
+    
+    a.cleanup(backend);
+    output.cleanup(backend);
+}
