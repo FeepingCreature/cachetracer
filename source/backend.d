@@ -552,12 +552,20 @@ class CPUBackend : Backend
         
         while (!inIter.empty)
         {
-            // Get current input indices
-            size_t temp = inIter.front - input.offset;
+            // Get current input indices from linear index
+            size_t linearIdx = inIter.front - input.offset;
+            size_t remaining = linearIdx;
+            
+            // Extract indices by working backwards through dimensions
             foreach_reverse (i; 0 .. input.dims.length)
             {
-                inIndices[i] = temp / input.strides[i];
-                temp %= input.strides[i];
+                // For each dimension, divide by the product of all later dimensions
+                size_t dimProduct = 1;
+                foreach (j; i + 1 .. input.dims.length)
+                    dimProduct *= input.dims[j];
+                
+                inIndices[i] = remaining / dimProduct;
+                remaining %= dimProduct;
             }
             
             // Calculate output index (skip the reduced axis)
@@ -614,12 +622,20 @@ class CPUBackend : Backend
         
         while (!inIter.empty)
         {
-            // Get current input indices
-            size_t temp = inIter.front - input.offset;
+            // Get current input indices from linear index
+            size_t linearIdx = inIter.front - input.offset;
+            size_t remaining = linearIdx;
+            
+            // Extract indices by working backwards through dimensions
             foreach_reverse (i; 0 .. input.dims.length)
             {
-                inIndices[i] = temp / input.strides[i];
-                temp %= input.strides[i];
+                // For each dimension, divide by the product of all later dimensions
+                size_t dimProduct = 1;
+                foreach (j; i + 1 .. input.dims.length)
+                    dimProduct *= input.dims[j];
+                
+                inIndices[i] = remaining / dimProduct;
+                remaining %= dimProduct;
             }
             
             // Calculate output index (skip the reduced axis)
@@ -669,12 +685,20 @@ class CPUBackend : Backend
         
         while (!outIter.empty)
         {
-            // Get current output indices
-            size_t temp = outIter.front - output.offset;
+            // Get current output indices from linear index
+            size_t linearIdx = outIter.front - output.offset;
+            size_t remaining = linearIdx;
+            
+            // Extract indices by working backwards through dimensions
             foreach_reverse (i; 0 .. output.dims.length)
             {
-                outIndices[i] = temp / output.strides[i];
-                temp %= output.strides[i];
+                // For each dimension, divide by the product of all later dimensions
+                size_t dimProduct = 1;
+                foreach (j; i + 1 .. output.dims.length)
+                    dimProduct *= output.dims[j];
+                
+                outIndices[i] = remaining / dimProduct;
+                remaining %= dimProduct;
             }
             
             // Calculate input index (skip the broadcast axis)
@@ -718,12 +742,20 @@ class CPUBackend : Backend
         
         while (!inIter.empty)
         {
-            // Get current input indices
-            size_t temp = inIter.front - input.offset;
+            // Get current input indices from linear index
+            size_t linearIdx = inIter.front - input.offset;
+            size_t remaining = linearIdx;
+            
+            // Extract indices by working backwards through dimensions
             foreach_reverse (i; 0 .. input.dims.length)
             {
-                inIndices[i] = temp / input.strides[i];
-                temp %= input.strides[i];
+                // For each dimension, divide by the product of all later dimensions
+                size_t dimProduct = 1;
+                foreach (j; i + 1 .. input.dims.length)
+                    dimProduct *= input.dims[j];
+                
+                inIndices[i] = remaining / dimProduct;
+                remaining %= dimProduct;
             }
             
             // Calculate output index (skip the reduced axis)
