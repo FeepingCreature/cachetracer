@@ -73,15 +73,15 @@ template value(T...)
  * 
  * Examples:
  *   Value!5                    - constant 5 (coefficient=5, vars=[])
- *   Value!(1, "batch")         - variable "batch" (coefficient=1, vars=["batch"])
- *   Value!(4, "m", "n")        - 4 * m * n (coefficient=4, vars=["m", "n"])
+ *   Value!(1, ["batch"])       - variable "batch" (coefficient=1, vars=["batch"])
+ *   Value!(4, ["m", "n"])      - 4 * m * n (coefficient=4, vars=["m", "n"])
  * 
  * All Values should be created through the value!(...)() helper to ensure canonicalization.
  */
-struct Value(long coeff, string[] vars...)
+struct Value(long coeff, string[] vars)
 {
     enum long coefficient = coeff;
-    enum string[] variables = [vars];
+    enum string[] variables = vars;
     
     /**
      * Check if this Value contains a specific variable.
@@ -120,18 +120,14 @@ struct Value(long coeff, string[] vars...)
     /**
      * Multiplication operator.
      */
-    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "*")
     {
         // Multiply coefficients and combine variables
         enum newCoeff = coefficient * rhsCoeff;
         
         // Combine and sort variables at compile time
-        string[] combinedVars;
-        static foreach (v; variables)
-            combinedVars ~= v;
-        static foreach (v; rhsVars)
-            combinedVars ~= v;
+        string[] combinedVars = variables ~ rhsVars;
         sort(combinedVars);
         
         // Build result type string
@@ -149,7 +145,7 @@ struct Value(long coeff, string[] vars...)
     /**
      * Division operator with cancellation.
      */
-    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "/")
     {
         // Check coefficient division
@@ -194,7 +190,7 @@ struct Value(long coeff, string[] vars...)
     /**
      * Addition operator (only for equal types).
      */
-    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "+")
     {
         // Check that variables match
@@ -220,7 +216,7 @@ struct Value(long coeff, string[] vars...)
     /**
      * Subtraction operator (only for equal types).
      */
-    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "-")
     {
         // Check that variables match
@@ -246,7 +242,7 @@ struct Value(long coeff, string[] vars...)
     /**
      * Equality comparison.
      */
-    bool opEquals(long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
+    bool opEquals(long rhsCoeff, string[] rhsVars)(Value!(rhsCoeff, rhsVars) rhs) const
     {
         return coefficient == rhsCoeff && variables == rhsVars;
     }
@@ -259,42 +255,42 @@ unittest
     static assert(is(typeof(value!5()) == Value!5));
     
     // Test basic variable
-    static assert(is(typeof(value!"n"()) == Value!(1, "n")));
+    static assert(is(typeof(value!"n"()) == Value!(1, ["n"])));
     
     // Test product with canonicalization
-    static assert(is(typeof(value!(2, 3, "n")()) == Value!(6, "n")));
+    static assert(is(typeof(value!(2, 3, "n")()) == Value!(6, ["n"])));
     
     // Test variable sorting
-    static assert(is(typeof(value!("z", "a", "m")()) == Value!(1, "a", "m", "z")));
+    static assert(is(typeof(value!("z", "a", "m")()) == Value!(1, ["a", "m", "z"])));
     
     // Test mixed
-    static assert(is(typeof(value!(4, "foo", 2, "bar")()) == Value!(8, "bar", "foo")));
+    static assert(is(typeof(value!(4, "foo", 2, "bar")()) == Value!(8, ["bar", "foo"])));
     
     // Test multiplication
-    static assert(is(typeof(value!(2, "n")() * value!(3, "m")()) == Value!(6, "m", "n")));
-    static assert(is(typeof(value!4() * value!"batch"()) == Value!(4, "batch")));
+    static assert(is(typeof(value!(2, "n")() * value!(3, "m")()) == Value!(6, ["m", "n"])));
+    static assert(is(typeof(value!4() * value!"batch"()) == Value!(4, ["batch"])));
     
     // Test division with cancellation
-    static assert(is(typeof(value!(6, "n")() / value!2()) == Value!(3, "n")));
-    static assert(is(typeof(value!(4, "n")() / value!"n"()) == Value!4));
-    static assert(is(typeof(value!(12, "m", "n")() / value!(3, "n")()) == Value!(4, "m")));
+    static assert(is(typeof(value!(6, "n")() / value!2()) == Value!(3, ["n"])));
+    static assert(is(typeof(value!(4, "n")() / value!"n"()) == Value!(4, cast(string[])[])));
+    static assert(is(typeof(value!(12, "m", "n")() / value!(3, "n")()) == Value!(4, ["m"])));
     
     // Test addition (same type)
-    static assert(is(typeof(value!(2, "n")() + value!(3, "n")()) == Value!(5, "n")));
-    static assert(is(typeof(value!4() + value!3()) == Value!7));
+    static assert(is(typeof(value!(2, "n")() + value!(3, "n")()) == Value!(5, ["n"])));
+    static assert(is(typeof(value!4() + value!3()) == Value!(7, cast(string[])[])));
     
     // Test subtraction (same type)
-    static assert(is(typeof(value!(5, "n")() - value!(2, "n")()) == Value!(3, "n")));
+    static assert(is(typeof(value!(5, "n")() - value!(2, "n")()) == Value!(3, ["n"])));
     
     // Test equality
-    static assert(value!(4, "n")() == value!(4, "n")());
-    static assert(value!(2, "n")() != value!(3, "n")());
+    static assert(value!(4, ["n"])() == value!(4, ["n"])());
+    static assert(value!(2, ["n"])() != value!(3, ["n"])());
     
     // Test helper functions
-    static assert(Value!(6, "m", "n").coefficient == 6);
-    static assert(Value!(6, "m", "n").variables == ["m", "n"]);
-    static assert(Value!(6, "m", "n").hasVariable("n"));
-    static assert(!Value!(6, "m", "n").hasVariable("k"));
+    static assert(Value!(6, ["m", "n"]).coefficient == 6);
+    static assert(Value!(6, ["m", "n"]).variables == ["m", "n"]);
+    static assert(Value!(6, ["m", "n"]).hasVariable("n"));
+    static assert(!Value!(6, ["m", "n"]).hasVariable("k"));
 }
 
 // Compile-time error tests (commented out, would fail compilation)
