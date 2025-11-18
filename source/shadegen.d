@@ -203,13 +203,12 @@ layout(local_size_x = 256) in;
 void main() {
     uint linear_idx = gl_GlobalInvocationID.x;
     if (linear_idx >= size) return;
-    
+
 %s
 %s
 %s
     out_buf.data[out_idx] = %s;
-}
-}(bufferDecls, uniforms, dimProducts, indexDecomp, indexCalcs, operation);
+}}(bufferDecls, uniforms, dimProducts, indexDecomp, indexCalcs, operation);
 }
 
 // Unit tests
@@ -225,7 +224,7 @@ unittest
 unittest
 {
     auto code = generateIndexDecomposition(2);
-    code.should.be(`
+    code.dedent.should.be(`
         uint idx0 = linear_idx / dim_product_0;
         uint idx1 = linear_idx % dim1;
     `.dedent);
@@ -235,7 +234,7 @@ unittest
 unittest
 {
     auto code = generateIndexDecomposition(3);
-    code.should.be(`
+    code.dedent.should.be(`
         uint idx0 = linear_idx / dim_product_0;
         uint idx1 = (linear_idx / dim_product_1) % dim1;
         uint idx2 = linear_idx % dim2;
@@ -246,7 +245,7 @@ unittest
 unittest
 {
     auto code = generateDimensionProducts(2);
-    code.should.be(`
+    code.dedent.should.be(`
         uniform uint dim0
         uniform uint dim1
         const uint dim_product_0 = dim1;
@@ -257,7 +256,7 @@ unittest
 unittest
 {
     auto code = generateDimensionProducts(3);
-    code.should.be(`
+    code.dedent.should.be(`
         const uint dim_product_0 = dim1 * dim2;
         const uint dim_product_1 = dim2;
     `.dedent);
@@ -379,8 +378,8 @@ unittest
         [1],
         [[1]]);
     
-    shader.should.equal(
-        `#version 430
+    shader.should.equal(`
+        #version 430
         layout(local_size_x = 256) in;
 
         layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
@@ -400,13 +399,12 @@ unittest
             uint in_a_idx = in_a_offset + idx0 * 1;
 
             out_buf.data[out_idx] = -in_a.data[in_a_idx];
-        }
-    `.dedent);
+        }`.dedent);
 }
 
 string dedent(string text)
 {
-    import std.algorithm : count, filter, find, map, minElement, until;
+    import std.algorithm : astrip = strip, count, filter, find, map, minElement, until;
     import std.range : drop;
     import std.string : chomp, empty, join, split, strip;
 
@@ -416,7 +414,7 @@ string dedent(string text)
         .map!(line => line.until!(a => a != ' ').count)
         .minElement;
     return lines
-        .find!(line => !line.strip.empty)
+        .astrip!(line => line.strip.empty)
         .map!(a => a.drop(prefixLength))
         .join("\n");
 }
