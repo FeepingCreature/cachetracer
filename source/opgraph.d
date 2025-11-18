@@ -269,95 +269,9 @@ class ReluNode : OpNode
     override bool needsSavedOutput() { return false; }
 }
 
-// Unit tests
+// Smoke test - detailed tests are in tests/test_opgraph_nodes.d
 unittest
 {
     import std.stdio;
-    import dshould;
-    writeln("Testing OpGraph nodes...");
-    
-    auto backend = new CPUBackend();
-    
-    // Test ParameterNode
-    {
-        auto dataBuffer = backend.allocate(10 * float.sizeof);
-        auto gradBuffer = backend.allocate(10 * float.sizeof);
-        
-        auto dataView = TensorView(dataBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
-        auto gradView = TensorView(gradBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
-        
-        float[] data = [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f];
-        writeln("  Uploading data: ", data);
-        backend.uploadFloats(dataBuffer, data);
-        
-        // Verify upload worked
-        auto uploaded = cast(float[])backend.download(dataBuffer, 10 * float.sizeof);
-        writeln("  Downloaded after upload: ", uploaded);
-        
-        auto param = new ParameterNode(dataView, gradView);
-        
-        auto outputBuffer = backend.allocate(10 * float.sizeof);
-        auto outputView = TensorView(outputBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
-        
-        param.forward(backend, outputView, []);
-        
-        auto result = cast(float[])backend.download(outputBuffer, 10 * float.sizeof);
-        writeln("  Result after forward: ", result);
-        result[0].should.be(1.0f);
-        result[9].should.be(10.0f);
-        
-        backend.free(dataBuffer);
-        backend.free(gradBuffer);
-        backend.free(outputBuffer);
-    }
-    
-    // Test AddNode
-    {
-        auto aBuffer = backend.allocate(5 * float.sizeof);
-        auto bBuffer = backend.allocate(5 * float.sizeof);
-        auto outBuffer = backend.allocate(5 * float.sizeof);
-        
-        auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto outView = TensorView(outBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        
-        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
-        
-        auto add = new AddNode();
-        add.forward(backend, outView, [aView, bView]);
-        
-        auto result = cast(float[])backend.download(outBuffer, 5 * float.sizeof);
-        result.should.equal([11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
-        
-        backend.free(aBuffer);
-        backend.free(bBuffer);
-        backend.free(outBuffer);
-    }
-    
-    // Test MulNode
-    {
-        auto aBuffer = backend.allocate(5 * float.sizeof);
-        auto bBuffer = backend.allocate(5 * float.sizeof);
-        auto outBuffer = backend.allocate(5 * float.sizeof);
-        
-        auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto outView = TensorView(outBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        
-        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
-        
-        auto mul = new MulNode();
-        mul.forward(backend, outView, [aView, bView]);
-        
-        auto result = cast(float[])backend.download(outBuffer, 5 * float.sizeof);
-        result.should.equal([10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
-        
-        backend.free(aBuffer);
-        backend.free(bBuffer);
-        backend.free(outBuffer);
-    }
-    
-    writeln("  ✓ OpGraph tests passed!");
+    writeln("OpGraph module loaded successfully");
 }
