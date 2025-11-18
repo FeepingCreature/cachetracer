@@ -164,9 +164,10 @@ string generateElementwiseShader(
     string bufferDecls = "layout(std430, binding = 0) buffer Output { float data[]; } out_buf;\n";
     foreach (i; 0 .. inputStrides.length)
     {
-        char letter = cast(char)('a' + i);
+        char upperLetter = cast(char)('A' + i);  // Uppercase for buffer name (InputA, InputB, etc.)
+        char lowerLetter = cast(char)('a' + i);  // Lowercase for variable name (in_a, in_b, etc.)
         bufferDecls ~= format!"    layout(std430, binding = %d) buffer Input%c { float data[]; } in_%c;\n"(
-            i + 1, letter, letter);
+            i + 1, upperLetter, lowerLetter);
     }
     
     // Generate uniform declarations
