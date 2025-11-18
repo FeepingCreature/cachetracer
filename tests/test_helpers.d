@@ -41,9 +41,7 @@ struct TestParam
         if (initialData !is null)
         {
             // Cast to CPUBackend to access uploadFloats helper
-            auto cpuBackend = cast(CPUBackend)backend;
-            assert(cpuBackend !is null, "uploadFloats only works with CPUBackend");
-            cpuBackend.uploadFloats(param.dataBuffer, initialData);
+            backend.uploadFloats(param.dataBuffer, initialData);
         }
         backend.zero(param.gradView);
         

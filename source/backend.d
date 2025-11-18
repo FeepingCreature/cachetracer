@@ -106,6 +106,14 @@ interface Backend
     void upload(BufferID buffer, const ubyte[] data);
     
     /**
+     * Helper to upload float array directly.
+     */
+    final void uploadFloats(BufferID buffer, const float[] data)
+    {
+        upload(buffer, cast(const ubyte[])data);
+    }
+
+    /**
      * Download data from a buffer.
      */
     ubyte[] download(BufferID buffer, size_t bytes);
@@ -259,14 +267,6 @@ class CPUBackend : Backend
         assert(buffer.id < buffers.length);
         assert(buffers[buffer.id].length >= data.length);
         buffers[buffer.id][0 .. data.length] = data[];
-    }
-    
-    /**
-     * Helper to upload float array directly.
-     */
-    void uploadFloats(BufferID buffer, const float[] data)
-    {
-        upload(buffer, cast(const ubyte[])data);
     }
     
     ubyte[] download(BufferID buffer, size_t bytes)

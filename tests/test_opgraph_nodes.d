@@ -1,5 +1,6 @@
 /**
  * Unit tests for individual OpGraph nodes.
+ * Tests run against both CPU and GL backends.
  */
 module test_opgraph_nodes;
 
@@ -9,10 +10,38 @@ import backend;
 import opgraph;
 import test_helpers;
 
+// Helper to create backend by name
+Backend createBackend(string name)
+{
+    if (name == "CPU")
+    {
+        return new CPUBackend();
+    }
+    else if (name == "GL")
+    {
+        try
+        {
+            import glbackend;
+            return new GLBackend();
+        }
+        catch (Exception e)
+        {
+            writeln("Skipping GL backend tests: ", e.msg);
+            return null;
+        }
+    }
+    assert(false, "Unknown backend: " ~ name);
+}
+
 @("ParameterNode forward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    static foreach (backendName; ["CPU", "GL"])
+    {{
+        auto backend = createBackend(backendName);
+        if (backend is null) return;  // Skip if backend unavailable
+        
+        writeln("Testing ParameterNode forward pass with ", backendName, " backend");
     auto param = TestParam.create(backend, 10, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f]);
     auto output = TestOutput.create(backend, 10);
     
@@ -22,14 +51,20 @@ unittest
     result[0].should.be(1.0f);
     result[9].should.be(10.0f);
     
-    param.cleanup(backend);
-    output.cleanup(backend);
+        param.cleanup(backend);
+        output.cleanup(backend);
+    }}
 }
 
 @("AddNode forward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    static foreach (backendName; ["CPU", "GL"])
+    {{
+        auto backend = createBackend(backendName);
+        if (backend is null) return;
+        
+        writeln("Testing AddNode forward pass with ", backendName, " backend");
     auto a = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     auto b = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
     auto output = TestOutput.create(backend, 5);
@@ -40,15 +75,21 @@ unittest
     auto result = output.download(backend);
     result.should.equal([11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
     
-    a.cleanup(backend);
-    b.cleanup(backend);
-    output.cleanup(backend);
+        a.cleanup(backend);
+        b.cleanup(backend);
+        output.cleanup(backend);
+    }}
 }
 
 @("MulNode forward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    static foreach (backendName; ["CPU", "GL"])
+    {{
+        auto backend = createBackend(backendName);
+        if (backend is null) return;
+        
+        writeln("Testing MulNode forward pass with ", backendName, " backend");
     auto a = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     auto b = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
     auto output = TestOutput.create(backend, 5);
@@ -59,15 +100,21 @@ unittest
     auto result = output.download(backend);
     result.should.equal([10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
     
-    a.cleanup(backend);
-    b.cleanup(backend);
-    output.cleanup(backend);
+        a.cleanup(backend);
+        b.cleanup(backend);
+        output.cleanup(backend);
+    }}
 }
 
 @("NegNode forward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    static foreach (backendName; ["CPU", "GL"])
+    {{
+        auto backend = createBackend(backendName);
+        if (backend is null) return;
+        
+        writeln("Testing NegNode forward pass with ", backendName, " backend");
     auto a = TestParam.create(backend, 5, [1.0f, -2.0f, 3.0f, -4.0f, 5.0f]);
     auto output = TestOutput.create(backend, 5);
     
@@ -77,8 +124,9 @@ unittest
     auto result = output.download(backend);
     result.should.equal([-1.0f, 2.0f, -3.0f, 4.0f, -5.0f]);
     
-    a.cleanup(backend);
-    output.cleanup(backend);
+        a.cleanup(backend);
+        output.cleanup(backend);
+    }}
 }
 
 @("ExpNode forward pass")
