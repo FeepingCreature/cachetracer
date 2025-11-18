@@ -1,0 +1,32 @@
+{
+    "name": "tinygrad-d",
+    "description": "OpenGL Compute Shader Autograd Framework with Compile-Time Shape Safety",
+    "authors": ["TinyGrad-D Contributors"],
+    "copyright": "Copyright © 2025",
+    "license": "MIT",
+    "targetType": "executable",
+    "sourcePaths": ["source"],
+    "importPaths": ["source"],
+    "dependencies": {
+    },
+    "configurations": [
+        {
+            "name": "application",
+            "targetType": "executable",
+            "mainSourceFile": "source/app.d"
+        },
+        {
+            "name": "unittest",
+            "targetType": "executable",
+            "dflags": ["-unittest"]
+        }
+    ],
+    "buildTypes": {
+        "debug": {
+            "buildOptions": ["debugMode", "debugInfo"]
+        },
+        "release": {
+            "buildOptions": ["releaseMode", "optimize", "inline"]
+        }
+    }
+}
