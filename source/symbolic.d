@@ -41,13 +41,15 @@ string _canonicalize(T...)()
     // Build the canonical type string
     string result = "Value!(";
     result ~= coeff.to!string;
+    result ~= `, [`;
     
-    foreach (var; vars)
+    foreach (i, var; vars)
     {
-        result ~= `, "` ~ var ~ `"`;
+        if (i) result ~= `, `;
+        result ~= '"' ~ var ~ `"`;
     }
     
-    result ~= ")";
+    result ~= "])";
     return result;
 }
 
@@ -56,12 +58,13 @@ string _canonicalize(T...)()
  * This is the main entry point for creating Values.
  * Use as: value!(args)()
  */
-template value(T...)
+auto value(T...)() @property
 {
-    auto value()
+    static foreach (S; T)
     {
-        mixin("return " ~ _canonicalize!T() ~ "();");
+        static assert(is(typeof(S): long) || is(typeof(S): string));
     }
+    mixin("return " ~ _canonicalize!T() ~ "();");
 }
 
 /**
@@ -78,7 +81,7 @@ template value(T...)
  * 
  * All Values should be created through the value!(...)() helper to ensure canonicalization.
  */
-struct Value(long coeff, string[] vars)
+struct Value(long coeff, string[] vars = [])
 {
     enum long coefficient = coeff;
     enum string[] variables = vars;
@@ -127,19 +130,13 @@ struct Value(long coeff, string[] vars)
         enum newCoeff = coefficient * rhsCoeff;
         
         // Combine and sort variables at compile time
-        string[] combinedVars = variables ~ rhsVars;
-        sort(combinedVars);
+        enum combinedVars = {
+            string[] combinedVars = variables ~ rhsVars;
+            sort(combinedVars);
+            return combinedVars;
+        }();
         
-        // Build result type string
-        string resultStr = "Value!(";
-        resultStr ~= newCoeff.to!string;
-        foreach (v; combinedVars)
-        {
-            resultStr ~= `, "` ~ v ~ `"`;
-        }
-        resultStr ~= ")";
-        
-        mixin("return " ~ resultStr ~ "();");
+        return Value!(newCoeff, combinedVars)();
     }
     
     /**
@@ -156,35 +153,28 @@ struct Value(long coeff, string[] vars)
         enum resultCoeff = coefficient / rhsCoeff;
         
         // Cancel variables
-        string[] resultVars = variables.dup;
-        foreach (rhsVar; rhsVars)
-        {
-            bool found = false;
-            foreach (i, lhsVar; resultVars)
+        enum resultVars = {
+            string[] resultVars = variables.dup;
+            foreach (rhsVar; rhsVars)
             {
-                if (lhsVar == rhsVar)
+                bool found = false;
+                foreach (i, lhsVar; resultVars)
                 {
-                    // Remove this variable (cancel it)
-                    resultVars = resultVars[0..i] ~ resultVars[i+1..$];
-                    found = true;
-                    break;
+                    if (lhsVar == rhsVar)
+                    {
+                        // Remove this variable (cancel it)
+                        resultVars = resultVars[0..i] ~ resultVars[i+1..$];
+                        found = true;
+                        break;
+                    }
                 }
+
+                assert(found,
+                    "Cannot divide by variable '" ~ rhsVar ~ "' - not present in dividend");
             }
-            
-            static assert(found,
-                "Cannot divide by variable '" ~ rhsVar ~ "' - not present in dividend");
-        }
-        
-        // Build result using mixin
-        string resultStr = "Value!(";
-        resultStr ~= resultCoeff.to!string;
-        foreach (var; resultVars)
-        {
-            resultStr ~= `, "` ~ var ~ `"`;
-        }
-        resultStr ~= ")";
-        
-        mixin("return " ~ resultStr ~ "();");
+            return resultVars;
+        }();
+        return Value!(resultCoeff, resultVars)();
     }
     
     /**
@@ -199,18 +189,7 @@ struct Value(long coeff, string[] vars)
             toString() ~ " + " ~ Value!(rhsCoeff, rhsVars).toString());
         
         // Add coefficients
-        enum newCoeff = coefficient + rhsCoeff;
-        
-        // Build result
-        string resultStr = "Value!(";
-        resultStr ~= newCoeff.to!string;
-        foreach (var; variables)
-        {
-            resultStr ~= `, "` ~ var ~ `"`;
-        }
-        resultStr ~= ")";
-        
-        mixin("return " ~ resultStr ~ "();");
+        return Value!(coefficient + rhsCoeff, variables)();
     }
     
     /**
@@ -224,19 +203,7 @@ struct Value(long coeff, string[] vars)
             "Cannot subtract different symbolic values: " ~ 
             toString() ~ " - " ~ Value!(rhsCoeff, rhsVars).toString());
         
-        // Subtract coefficients
-        enum newCoeff = coefficient - rhsCoeff;
-        
-        // Build result
-        string resultStr = "Value!(";
-        resultStr ~= newCoeff.to!string;
-        foreach (var; variables)
-        {
-            resultStr ~= `, "` ~ var ~ `"`;
-        }
-        resultStr ~= ")";
-        
-        mixin("return " ~ resultStr ~ "();");
+        return Value!(coefficient - rhsCoeff, variables)();
     }
     
     /**
@@ -252,45 +219,45 @@ struct Value(long coeff, string[] vars)
 unittest
 {
     // Test basic constant
-    static assert(is(typeof(value!5()) == Value!5));
+    static assert(is(typeof(value!5) == Value!5));
     
     // Test basic variable
-    static assert(is(typeof(value!"n"()) == Value!(1, ["n"])));
+    static assert(is(typeof(value!"n") == Value!(1, ["n"])));
     
     // Test product with canonicalization
-    static assert(is(typeof(value!(2, 3, "n")()) == Value!(6, ["n"])));
+    static assert(is(typeof(value!(2, 3, "n")) == Value!(6, ["n"])));
     
     // Test variable sorting
-    static assert(is(typeof(value!("z", "a", "m")()) == Value!(1, ["a", "m", "z"])));
+    static assert(is(typeof(value!("z", "a", "m")) == Value!(1, ["a", "m", "z"])));
     
     // Test mixed
-    static assert(is(typeof(value!(4, "foo", 2, "bar")()) == Value!(8, ["bar", "foo"])));
+    static assert(is(typeof(value!(4, "foo", 2, "bar")) == Value!(8, ["bar", "foo"])));
     
     // Test multiplication
-    static assert(is(typeof(value!(2, "n")() * value!(3, "m")()) == Value!(6, ["m", "n"])));
-    static assert(is(typeof(value!4() * value!"batch"()) == Value!(4, ["batch"])));
+    static assert(is(typeof(value!(2, "n") * value!(3, "m")) == Value!(6, ["m", "n"])));
+    static assert(is(typeof(value!4 * value!"batch") == Value!(4, ["batch"])));
     
     // Test division with cancellation
-    static assert(is(typeof(value!(6, "n")() / value!2()) == Value!(3, ["n"])));
-    static assert(is(typeof(value!(4, "n")() / value!"n"()) == Value!(4, cast(string[])[])));
-    static assert(is(typeof(value!(12, "m", "n")() / value!(3, "n")()) == Value!(4, ["m"])));
+    static assert(is(typeof(value!(6, "n") / value!2) == Value!(3, ["n"])));
+    static assert(is(typeof(value!(4, "n") / value!"n") == Value!(4, cast(string[])[])));
+    static assert(is(typeof(value!(12, "m", "n") / value!(3, "n")) == Value!(4, ["m"])));
     
     // Test addition (same type)
-    static assert(is(typeof(value!(2, "n")() + value!(3, "n")()) == Value!(5, ["n"])));
-    static assert(is(typeof(value!4() + value!3()) == Value!(7, cast(string[])[])));
+    static assert(is(typeof(value!(2, "n") + value!(3, "n")) == Value!(5, ["n"])));
+    static assert(is(typeof(value!4 + value!3) == Value!(7, cast(string[])[])));
     
     // Test subtraction (same type)
-    static assert(is(typeof(value!(5, "n")() - value!(2, "n")()) == Value!(3, ["n"])));
+    static assert(is(typeof(value!(5, "n") - value!(2, "n")) == Value!(3, ["n"])));
     
     // Test equality
-    static assert(value!(4, ["n"])() == value!(4, ["n"])());
-    static assert(value!(2, ["n"])() != value!(3, ["n"])());
+    static assert(value!(4, "n") == value!(4, "n"));
+    static assert(value!(2, "n") != value!(3, "n"));
     
     // Test helper functions
-    static assert(Value!(6, ["m", "n"]).coefficient == 6);
-    static assert(Value!(6, ["m", "n"]).variables == ["m", "n"]);
-    static assert(Value!(6, ["m", "n"]).hasVariable("n"));
-    static assert(!Value!(6, ["m", "n"]).hasVariable("k"));
+    static assert(value!(6, "m", "n").coefficient == 6);
+    static assert(value!(6, "m", "n").variables == ["m", "n"]);
+    static assert(value!(6, "m", "n").hasVariable("n"));
+    static assert(!value!(6, "m", "n").hasVariable("k"));
 }
 
 // Compile-time error tests (commented out, would fail compilation)
