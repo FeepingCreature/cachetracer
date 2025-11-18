@@ -246,8 +246,11 @@ unittest
 {
     auto code = generateDimensionProducts(2);
     code.dedent.should.be(`
-        uniform uint dim0
-        uniform uint dim1
+        // Dimension sizes
+        uniform uint dim0;
+        uniform uint dim1;
+
+        // Dimension products for index calculation
         const uint dim_product_0 = dim1;
     `.dedent);
 }
@@ -257,6 +260,12 @@ unittest
 {
     auto code = generateDimensionProducts(3);
     code.dedent.should.be(`
+        // Dimension sizes
+        uniform uint dim0;
+        uniform uint dim1;
+        uniform uint dim2;
+
+        // Dimension products for index calculation
         const uint dim_product_0 = dim1 * dim2;
         const uint dim_product_1 = dim2;
     `.dedent);
