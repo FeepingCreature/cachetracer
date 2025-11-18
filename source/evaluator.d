@@ -84,8 +84,10 @@ class Evaluator
             rootOutput.elementSize
         );
         
-        // Fill with 1.0
-        backend.upload(rootGradBuffer, cast(const ubyte[])[1.0f]);
+        // Fill entire buffer with 1.0
+        float[] ones = new float[rootOutput.totalSize()];
+        ones[] = 1.0f;
+        backend.upload(rootGradBuffer, cast(const ubyte[])ones);
         gradientCache[root] = rootGrad;
         
         // Traverse in reverse topological order
