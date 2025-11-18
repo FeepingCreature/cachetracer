@@ -134,6 +134,60 @@ interface Backend
 }
 
 /**
+ * Helper struct to iterate over tensor indices in stride order.
+ * Returns linear indices into the buffer.
+ */
+private struct StrideIterator
+{
+    immutable(size_t)[] dims;
+    immutable(size_t)[] strides;
+    size_t offset;
+    size_t[] currentIndices;
+    bool done;
+    
+    this(TensorView view)
+    {
+        dims = view.dims;
+        strides = view.strides;
+        offset = view.offset;
+        currentIndices = new size_t[dims.length];
+        done = view.totalSize() == 0;
+    }
+    
+    bool empty() const
+    {
+        return done;
+    }
+    
+    size_t front() const
+    {
+        size_t idx = offset;
+        foreach (i, ci; currentIndices)
+            idx += ci * strides[i];
+        return idx;
+    }
+    
+    void popFront()
+    {
+        // Increment indices in row-major order
+        if (dims.length == 0)
+        {
+            done = true;
+            return;
+        }
+        
+        foreach_reverse (i; 0 .. dims.length)
+        {
+            currentIndices[i]++;
+            if (currentIndices[i] < dims[i])
+                return;
+            currentIndices[i] = 0;
+        }
+        done = true;
+    }
+}
+
+/**
  * Simple CPU backend for testing and reference.
  */
 class CPUBackend : Backend
@@ -203,100 +257,197 @@ class CPUBackend : Backend
     void neg(TensorView output, TensorView input)
     {
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == input.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto inData = cast(float*)buffers[input.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = -inData[input.offset + i];
+        auto outIter = StrideIterator(output);
+        auto inIter = StrideIterator(input);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = -inData[inIter.front];
+            outIter.popFront();
+            inIter.popFront();
+        }
     }
     
     void exp(TensorView output, TensorView input)
     {
         import std.math : exp;
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == input.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto inData = cast(float*)buffers[input.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = exp(inData[input.offset + i]);
+        auto outIter = StrideIterator(output);
+        auto inIter = StrideIterator(input);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = exp(inData[inIter.front]);
+            outIter.popFront();
+            inIter.popFront();
+        }
     }
     
     void log(TensorView output, TensorView input)
     {
         import std.math : log;
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == input.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto inData = cast(float*)buffers[input.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = log(inData[input.offset + i]);
+        auto outIter = StrideIterator(output);
+        auto inIter = StrideIterator(input);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = log(inData[inIter.front]);
+            outIter.popFront();
+            inIter.popFront();
+        }
     }
     
     void relu(TensorView output, TensorView input)
     {
         import std.algorithm : max;
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == input.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto inData = cast(float*)buffers[input.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = max(0.0f, inData[input.offset + i]);
+        auto outIter = StrideIterator(output);
+        auto inIter = StrideIterator(input);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = max(0.0f, inData[inIter.front]);
+            outIter.popFront();
+            inIter.popFront();
+        }
     }
     
     void sqrt(TensorView output, TensorView input)
     {
         import std.math : sqrt;
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == input.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto inData = cast(float*)buffers[input.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = sqrt(inData[input.offset + i]);
+        auto outIter = StrideIterator(output);
+        auto inIter = StrideIterator(input);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = sqrt(inData[inIter.front]);
+            outIter.popFront();
+            inIter.popFront();
+        }
     }
     
     // Binary operations
     void add(TensorView output, TensorView a, TensorView b)
     {
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == a.totalSize());
+        assert(output.totalSize() == b.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto aData = cast(float*)buffers[a.buffer.id].ptr;
         auto bData = cast(float*)buffers[b.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = aData[a.offset + i] + bData[b.offset + i];
+        // Use stride iterators to handle non-contiguous tensors
+        auto outIter = StrideIterator(output);
+        auto aIter = StrideIterator(a);
+        auto bIter = StrideIterator(b);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = aData[aIter.front] + bData[bIter.front];
+            outIter.popFront();
+            aIter.popFront();
+            bIter.popFront();
+        }
     }
     
     void mul(TensorView output, TensorView a, TensorView b)
     {
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == a.totalSize());
+        assert(output.totalSize() == b.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto aData = cast(float*)buffers[a.buffer.id].ptr;
         auto bData = cast(float*)buffers[b.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = aData[a.offset + i] * bData[b.offset + i];
+        // Use stride iterators to handle non-contiguous tensors
+        auto outIter = StrideIterator(output);
+        auto aIter = StrideIterator(a);
+        auto bIter = StrideIterator(b);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = aData[aIter.front] * bData[bIter.front];
+            outIter.popFront();
+            aIter.popFront();
+            bIter.popFront();
+        }
     }
     
     void sub(TensorView output, TensorView a, TensorView b)
     {
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == a.totalSize());
+        assert(output.totalSize() == b.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto aData = cast(float*)buffers[a.buffer.id].ptr;
         auto bData = cast(float*)buffers[b.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = aData[a.offset + i] - bData[b.offset + i];
+        // Use stride iterators to handle non-contiguous tensors
+        auto outIter = StrideIterator(output);
+        auto aIter = StrideIterator(a);
+        auto bIter = StrideIterator(b);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = aData[aIter.front] - bData[bIter.front];
+            outIter.popFront();
+            aIter.popFront();
+            bIter.popFront();
+        }
     }
     
     void div(TensorView output, TensorView a, TensorView b)
     {
         assert(output.elementSize == float.sizeof);
+        assert(output.totalSize() == a.totalSize());
+        assert(output.totalSize() == b.totalSize());
+        
         auto outData = cast(float*)buffers[output.buffer.id].ptr;
         auto aData = cast(float*)buffers[a.buffer.id].ptr;
         auto bData = cast(float*)buffers[b.buffer.id].ptr;
         
-        foreach (i; 0 .. output.totalSize())
-            outData[output.offset + i] = aData[a.offset + i] / bData[b.offset + i];
+        // Use stride iterators to handle non-contiguous tensors
+        auto outIter = StrideIterator(output);
+        auto aIter = StrideIterator(a);
+        auto bIter = StrideIterator(b);
+        
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = aData[aIter.front] / bData[bIter.front];
+            outIter.popFront();
+            aIter.popFront();
+            bIter.popFront();
+        }
     }
     
     // Reduce operations (simplified - just reduce to scalar for now)
