@@ -129,10 +129,10 @@ unittest
     writeln("    [1, 1] -> ", predictions[3], " (expected ~0)");
     
     // Predictions should be roughly correct (within 0.3 of target)
-    abs(predictions[0] - 0.0f).should.be.lessThan(0.3f);
-    abs(predictions[1] - 1.0f).should.be.lessThan(0.3f);
-    abs(predictions[2] - 1.0f).should.be.lessThan(0.3f);
-    abs(predictions[3] - 0.0f).should.be.lessThan(0.3f);
+    predictions[0].should.be.approximately(0.0f, error=0.3f);
+    predictions[1].should.be.approximately(1.0f, error=0.3f);
+    predictions[2].should.be.approximately(1.0f, error=0.3f);
+    predictions[3].should.be.approximately(0.0f, error=0.3f);
     
     // Cleanup
     backend.free(xBuffer);

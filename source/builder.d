@@ -236,6 +236,24 @@ struct TypedBuilder
         return TypedNode!(T, Shapes)(node, a.dims);
     }
     
+    auto mul(T, Shapes...)(
+        TypedNode!(T, Shapes) a,
+        TypedParameter!(T, Shapes) b)
+    {
+        auto node = new MulNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
+    }
+    
+    auto mul(T, Shapes...)(
+        TypedParameter!(T, Shapes) a,
+        TypedNode!(T, Shapes) b)
+    {
+        auto node = new MulNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
+    }
+    
     auto sub(T, Shapes...)(
         TypedNode!(T, Shapes) a,
         TypedParameter!(T, Shapes) b)
@@ -294,8 +312,6 @@ struct TypedBuilder
 @("TypedBuilder parameter creation")
 unittest
 {
-    import evaluator;
-    
     auto backend = new CPUBackend();
     auto builder = TypedBuilder(backend);
     
@@ -312,7 +328,7 @@ unittest
 @("TypedBuilder graph building")
 unittest
 {
-    import evaluator;
+    import evaluator : Evaluator;
     import dshould;
     
     auto backend = new CPUBackend();
@@ -331,8 +347,8 @@ unittest
     auto result = builder.mul(sum, c);
     
     // Execute graph
-    auto evaluator = new Evaluator(backend, result.node);
-    auto output = evaluator.materialize();
+    auto eval = new Evaluator(backend, result.node);
+    auto output = eval.materialize();
     
     auto resultData = cast(float[])backend.download(output.buffer, 5 * float.sizeof);
     resultData.should.equal([22.0f, 44.0f, 66.0f, 88.0f, 110.0f]);
