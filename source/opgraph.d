@@ -14,6 +14,7 @@
 module opgraph;
 
 import backend;
+import dshould;
 
 /**
  * Base class for all operation nodes.
@@ -84,13 +85,13 @@ class ParameterNode : OpNode
         this.inputs = [];  // Leaf node - no inputs
     }
     
-    void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
         assert(inputValues.length == 0, "Parameter node has no inputs");
         backend.copy(output, data);
     }
     
-    void backward(
+    override void backward(
         Backend backend,
         TensorView[] gradInputs,
         TensorView gradOutput,
@@ -101,8 +102,8 @@ class ParameterNode : OpNode
         // Gradient accumulates in this.grad (handled by Evaluator)
     }
     
-    bool needsSavedInputs() { return false; }
-    bool needsSavedOutput() { return false; }
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return false; }
 }
 
 /**
@@ -113,13 +114,13 @@ class ParameterNode : OpNode
  */
 class AddNode : OpNode
 {
-    void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
         assert(inputValues.length == 2, "Add requires 2 inputs");
         backend.add(output, inputValues[0], inputValues[1]);
     }
     
-    void backward(
+    override void backward(
         Backend backend,
         TensorView[] gradInputs,
         TensorView gradOutput,
@@ -132,8 +133,8 @@ class AddNode : OpNode
         backend.copy(gradInputs[1], gradOutput);
     }
     
-    bool needsSavedInputs() { return false; }
-    bool needsSavedOutput() { return false; }
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return false; }
 }
 
 /**
@@ -144,13 +145,13 @@ class AddNode : OpNode
  */
 class MulNode : OpNode
 {
-    void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
         assert(inputValues.length == 2, "Mul requires 2 inputs");
         backend.mul(output, inputValues[0], inputValues[1]);
     }
     
-    void backward(
+    override void backward(
         Backend backend,
         TensorView[] gradInputs,
         TensorView gradOutput,
@@ -166,8 +167,8 @@ class MulNode : OpNode
         backend.mul(gradInputs[1], gradOutput, savedData[0]);  // grad_b = grad_out * a
     }
     
-    bool needsSavedInputs() { return true; }  // Need both inputs
-    bool needsSavedOutput() { return false; }
+    override bool needsSavedInputs() { return true; }  // Need both inputs
+    override bool needsSavedOutput() { return false; }
 }
 
 /**
@@ -178,13 +179,13 @@ class MulNode : OpNode
  */
 class NegNode : OpNode
 {
-    void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
         assert(inputValues.length == 1, "Neg requires 1 input");
         backend.neg(output, inputValues[0]);
     }
     
-    void backward(
+    override void backward(
         Backend backend,
         TensorView[] gradInputs,
         TensorView gradOutput,
@@ -196,8 +197,8 @@ class NegNode : OpNode
         backend.neg(gradInputs[0], gradOutput);
     }
     
-    bool needsSavedInputs() { return false; }
-    bool needsSavedOutput() { return false; }
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return false; }
 }
 
 /**
@@ -208,13 +209,13 @@ class NegNode : OpNode
  */
 class ExpNode : OpNode
 {
-    void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
         assert(inputValues.length == 1, "Exp requires 1 input");
         backend.exp(output, inputValues[0]);
     }
     
-    void backward(
+    override void backward(
         Backend backend,
         TensorView[] gradInputs,
         TensorView gradOutput,
@@ -229,8 +230,8 @@ class ExpNode : OpNode
         backend.mul(gradInputs[0], gradOutput, savedData[0]);  // grad_x = grad_out * exp(x)
     }
     
-    bool needsSavedInputs() { return false; }
-    bool needsSavedOutput() { return true; }  // Need output exp(x)
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return true; }  // Need output exp(x)
 }
 
 /**
@@ -241,13 +242,13 @@ class ExpNode : OpNode
  */
 class ReluNode : OpNode
 {
-    void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
     {
         assert(inputValues.length == 1, "Relu requires 1 input");
         backend.relu(output, inputValues[0]);
     }
     
-    void backward(
+    override void backward(
         Backend backend,
         TensorView[] gradInputs,
         TensorView gradOutput,
@@ -264,8 +265,8 @@ class ReluNode : OpNode
         assert(false, "ReLU backward not fully implemented yet");
     }
     
-    bool needsSavedInputs() { return true; }  // Need input for comparison
-    bool needsSavedOutput() { return false; }
+    override bool needsSavedInputs() { return true; }  // Need input for comparison
+    override bool needsSavedOutput() { return false; }
 }
 
 // Unit tests
@@ -281,21 +282,21 @@ unittest
         auto dataBuffer = backend.allocate(10 * float.sizeof);
         auto gradBuffer = backend.allocate(10 * float.sizeof);
         
-        auto dataView = TensorView(dataBuffer, [10].idup, [1].idup, 0, float.sizeof);
-        auto gradView = TensorView(gradBuffer, [10].idup, [1].idup, 0, float.sizeof);
+        auto dataView = TensorView(dataBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
+        auto gradView = TensorView(gradBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
         
         backend.upload(dataBuffer, cast(ubyte[])[1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f]);
         
         auto param = new ParameterNode(dataView, gradView);
         
         auto outputBuffer = backend.allocate(10 * float.sizeof);
-        auto outputView = TensorView(outputBuffer, [10].idup, [1].idup, 0, float.sizeof);
+        auto outputView = TensorView(outputBuffer, [10UL].idup, [1UL].idup, 0, float.sizeof);
         
         param.forward(backend, outputView, []);
         
         auto result = cast(float[])backend.download(outputBuffer, 10 * float.sizeof);
-        assert(result[0] == 1.0f);
-        assert(result[9] == 10.0f);
+        result[0].should.be(1.0f);
+        result[9].should.be(10.0f);
         
         backend.free(dataBuffer);
         backend.free(gradBuffer);
@@ -308,9 +309,9 @@ unittest
         auto bBuffer = backend.allocate(5 * float.sizeof);
         auto outBuffer = backend.allocate(5 * float.sizeof);
         
-        auto aView = TensorView(aBuffer, [5].idup, [1].idup, 0, float.sizeof);
-        auto bView = TensorView(bBuffer, [5].idup, [1].idup, 0, float.sizeof);
-        auto outView = TensorView(outBuffer, [5].idup, [1].idup, 0, float.sizeof);
+        auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+        auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+        auto outView = TensorView(outBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
         
         backend.upload(aBuffer, cast(ubyte[])[1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
         backend.upload(bBuffer, cast(ubyte[])[10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
@@ -332,9 +333,9 @@ unittest
         auto bBuffer = backend.allocate(5 * float.sizeof);
         auto outBuffer = backend.allocate(5 * float.sizeof);
         
-        auto aView = TensorView(aBuffer, [5].idup, [1].idup, 0, float.sizeof);
-        auto bView = TensorView(bBuffer, [5].idup, [1].idup, 0, float.sizeof);
-        auto outView = TensorView(outBuffer, [5].idup, [1].idup, 0, float.sizeof);
+        auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+        auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+        auto outView = TensorView(outBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
         
         backend.upload(aBuffer, cast(ubyte[])[1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
         backend.upload(bBuffer, cast(ubyte[])[10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);

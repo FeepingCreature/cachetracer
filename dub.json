@@ -8,6 +8,7 @@
     "sourcePaths": ["source", "tests"],
     "importPaths": ["source", "tests"],
     "dependencies": {
+        "dshould": "*"
     },
     "configurations": [
         {
