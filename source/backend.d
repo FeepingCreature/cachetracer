@@ -110,6 +110,15 @@ interface Backend
     ubyte[] download(BufferID buffer, size_t bytes);
     
     /**
+     * Materialize all pending operations affecting this tensor.
+     * 
+     * For CPU backend: No-op (operations are immediate).
+     * For GPU backend: Flushes and executes all pending compute shaders
+     * that were waiting for fusion opportunities.
+     */
+    void materialize(TensorView view);
+    
+    /**
      * Fill buffer with zeros (in-place).
      */
     void zero(TensorView view);
@@ -231,6 +240,11 @@ class CPUBackend : Backend
         assert(buffer.id < buffers.length);
         assert(buffers[buffer.id].length >= bytes);
         return buffers[buffer.id][0 .. bytes].dup;
+    }
+    
+    void materialize(TensorView view)
+    {
+        // CPU backend executes immediately - nothing to do
     }
     
     void zero(TensorView view)

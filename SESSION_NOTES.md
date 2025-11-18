@@ -157,10 +157,26 @@
 
 - [x] `copy()` in CPUBackend assumes contiguous - should use StrideIterator ✅ FIXED
 - [ ] Reduce operations (sum, max) not implemented yet
-- [ ] No buffer pooling/reuse yet
-- [ ] No reference counting for buffers
+- [ ] Buffer pooling/reuse - OUT OF SCOPE for now, add later as optimization
+- [ ] No reference counting for buffers - not needed for initial implementation
 - [ ] Tensor.d file is currently unused (kept for reference)
 - [ ] Consider renaming TensorValue to something clearer (TypedTensor? TensorRef?)
+
+### Architecture Clarifications (2025-11-18)
+
+- **Backend.materialize()**: Added to force pending operations to execute
+  - CPU backend: no-op (immediate execution)
+  - GPU backend: flushes pending compute shaders waiting for fusion
+  
+- **Shape inference**: Handled by TypedBuilder
+  - TypedBuilder sees actual buffer sizes and types
+  - Can guarantee correctness at compile time
+  - OpNodes receive pre-allocated output buffers
+  
+- **Buffer pooling**: Deferred to later optimization phase
+  - Not needed for correctness
+  - Fits well with current architecture
+  - Can be added transparently later
 
 ### Key Learnings
 

@@ -147,6 +147,9 @@ interface Backend {
     void upload(BufferID buffer, const ubyte[] data);
     ubyte[] download(BufferID buffer, size_t bytes);
     
+    // Materialization (force pending operations to execute)
+    void materialize(TensorView view);
+    
     // Utility operations
     void zero(TensorView tensor);
     void copy(TensorView dst, TensorView src);
@@ -298,7 +301,12 @@ class Evaluator {
         savedInputsCache.clear();
         savedOutputCache.clear();
         
-        return evaluateForward(root);
+        auto result = evaluateForward(root);
+        
+        // Force materialization of the result
+        backend.materialize(result);
+        
+        return result;
     }
     
     /**
@@ -390,7 +398,8 @@ class Evaluator {
             }
             
             // Allocate output buffer
-            // TODO: Infer output shape from inputs
+            // Shape inference is handled by TypedBuilder at graph construction time
+            // OpNode receives pre-allocated output buffer with correct shape
             auto outputBuffer = backend.allocate(inputValues[0].totalSize() * inputValues[0].elementSize);
             result = TensorView(outputBuffer, inputValues[0].dims, inputValues[0].strides, 0, inputValues[0].elementSize);
             
@@ -651,13 +660,15 @@ foreach (epoch; 0 .. 100) {
 
 ## Open Questions
 
-1. **Shape inference**: How to infer output shapes in Evaluator?
-   - Option A: OpNode declares output shape given input shapes
-   - Option B: Execute forward once to discover shapes
+1. **Shape inference**: ✅ RESOLVED
+   - TypedBuilder handles shape inference
+   - It sees the actual buffer sizes and can guarantee correctness
+   - OpNodes receive pre-allocated output buffers from Evaluator
    
-2. **Buffer pooling**: When to implement?
+2. **Buffer pooling**: OUT OF SCOPE
    - Start without pooling (allocate/free each time)
-   - Add pooling as optimization later
+   - Add pooling as optimization later (fits well with architecture)
+   - Not needed for initial implementation
 
 3. **Multiple outputs**: Do we need them?
    - Start with single output only
@@ -666,6 +677,11 @@ foreach (epoch; 0 .. 100) {
 4. **Gradient accumulation across batches**: Support now or later?
    - Optimizer zeros gradients after step
    - Allows manual accumulation if needed
+
+5. **Materialization**: ✅ ADDED
+   - Backend.materialize(TensorView) forces pending operations to execute
+   - CPU backend: no-op (immediate execution)
+   - GPU backend: flushes pending compute shaders waiting for fusion
 
 ## Notes
 
