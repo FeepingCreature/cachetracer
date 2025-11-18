@@ -450,6 +450,173 @@ class ReluNode : OpNode
     override bool needsSavedOutput() { return false; }
 }
 
+/**
+ * Sum reduction operation: output = sum(input, axis)
+ * 
+ * Forward: output = sum(input, axis)
+ * Backward: grad_input = expand(grad_output) (broadcast back)
+ */
+class SumNode : OpNode
+{
+    size_t axis;
+    
+    this(size_t axis)
+    {
+        this.axis = axis;
+    }
+    
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sum requires 1 input");
+        backend.sum(output, inputValues[0], axis);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Sum has 1 input");
+        assert(savedData.length == 1, "Sum needs saved input for shape");
+        
+        // d/dx sum(x, axis) = 1 (broadcast to original shape)
+        // We need to expand grad_output back to input shape
+        // For now, we'll use a simple approach: iterate and copy
+        
+        auto inputShape = savedData[0];  // Just need the shape
+        
+        // Zero gradient first
+        backend.zero(gradInputs[0]);
+        
+        // Broadcast grad_output to grad_input
+        // This is essentially the inverse of sum
+        auto gradInData = cast(float*)(cast(CPUBackend)backend).buffers[gradInputs[0].buffer.id].ptr;
+        auto gradOutData = cast(float*)(cast(CPUBackend)backend).buffers[gradOutput.buffer.id].ptr;
+        
+        // Iterate over input shape and copy from output
+        auto inIter = StrideIterator(gradInputs[0]);
+        size_t[] inIndices = new size_t[gradInputs[0].dims.length];
+        
+        while (!inIter.empty)
+        {
+            // Get current input indices
+            size_t temp = inIter.front - gradInputs[0].offset;
+            foreach_reverse (i; 0 .. gradInputs[0].dims.length)
+            {
+                inIndices[i] = temp / gradInputs[0].strides[i];
+                temp %= gradInputs[0].strides[i];
+            }
+            
+            // Calculate output index (skip the reduced axis)
+            size_t outLinearIdx = gradOutput.offset;
+            size_t outIdx = 0;
+            foreach (i; 0 .. gradInputs[0].dims.length)
+            {
+                if (i != axis)
+                {
+                    outLinearIdx += inIndices[i] * gradOutput.strides[outIdx];
+                    outIdx++;
+                }
+            }
+            
+            // Copy gradient (broadcast)
+            gradInData[inIter.front] = gradOutData[outLinearIdx];
+            
+            inIter.popFront();
+        }
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need input shape
+    override bool needsSavedOutput() { return false; }
+}
+
+/**
+ * Max reduction operation: output = max(input, axis)
+ * 
+ * Forward: output = max(input, axis)
+ * Backward: grad_input = grad_output * (input == max) (mask)
+ */
+class MaxNode : OpNode
+{
+    size_t axis;
+    
+    this(size_t axis)
+    {
+        this.axis = axis;
+    }
+    
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Max requires 1 input");
+        backend.max(output, inputValues[0], axis);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Max has 1 input");
+        assert(savedData.length == 2, "Max needs saved input and output");
+        
+        // d/dx max(x, axis) = 1 where x == max, else 0
+        // savedData = [input, output]
+        
+        auto inputView = savedData[0];
+        auto outputView = savedData[1];
+        
+        // Zero gradient first
+        backend.zero(gradInputs[0]);
+        
+        auto gradInData = cast(float*)(cast(CPUBackend)backend).buffers[gradInputs[0].buffer.id].ptr;
+        auto gradOutData = cast(float*)(cast(CPUBackend)backend).buffers[gradOutput.buffer.id].ptr;
+        auto inData = cast(float*)(cast(CPUBackend)backend).buffers[inputView.buffer.id].ptr;
+        auto outData = cast(float*)(cast(CPUBackend)backend).buffers[outputView.buffer.id].ptr;
+        
+        // Iterate over input and set gradient where input == max
+        auto inIter = StrideIterator(inputView);
+        size_t[] inIndices = new size_t[inputView.dims.length];
+        
+        while (!inIter.empty)
+        {
+            // Get current input indices
+            size_t temp = inIter.front - inputView.offset;
+            foreach_reverse (i; 0 .. inputView.dims.length)
+            {
+                inIndices[i] = temp / inputView.strides[i];
+                temp %= inputView.strides[i];
+            }
+            
+            // Calculate output index (skip the reduced axis)
+            size_t outLinearIdx = outputView.offset;
+            size_t outIdx = 0;
+            foreach (i; 0 .. inputView.dims.length)
+            {
+                if (i != axis)
+                {
+                    outLinearIdx += inIndices[i] * outputView.strides[outIdx];
+                    outIdx++;
+                }
+            }
+            
+            // Set gradient if this element is the max
+            if (inData[inIter.front] == outData[outLinearIdx])
+            {
+                gradInData[inIter.front] = gradOutData[outLinearIdx];
+            }
+            
+            inIter.popFront();
+        }
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need input for comparison
+    override bool needsSavedOutput() { return true; }  // Need output for comparison
+}
+
 // Smoke test - detailed tests are in tests/test_opgraph_nodes.d
 unittest
 {

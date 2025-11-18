@@ -514,17 +514,125 @@ class CPUBackend : Backend
         }
     }
     
-    // Reduce operations (simplified - just reduce to scalar for now)
+    // Reduce operations
     void sum(TensorView output, TensorView input, size_t axis)
     {
-        // TODO: Implement proper axis reduction
-        assert(false, "Not implemented yet");
+        assert(output.elementSize == float.sizeof);
+        assert(input.elementSize == float.sizeof);
+        assert(axis < input.dims.length, "Axis out of bounds");
+        
+        // Validate output shape: should be input shape with axis dimension removed
+        assert(output.dims.length == input.dims.length - 1, "Output should have one fewer dimension");
+        size_t outIdx = 0;
+        foreach (i; 0 .. input.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(output.dims[outIdx] == input.dims[i], "Output shape mismatch");
+                outIdx++;
+            }
+        }
+        
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        auto inData = cast(float*)buffers[input.buffer.id].ptr;
+        
+        // Zero output first
+        zero(output);
+        
+        // Iterate over input and accumulate into output
+        auto inIter = StrideIterator(input);
+        size_t[] inIndices = new size_t[input.dims.length];
+        
+        while (!inIter.empty)
+        {
+            // Get current input indices
+            size_t temp = inIter.front - input.offset;
+            foreach_reverse (i; 0 .. input.dims.length)
+            {
+                inIndices[i] = temp / input.strides[i];
+                temp %= input.strides[i];
+            }
+            
+            // Calculate output index (skip the reduced axis)
+            size_t outLinearIdx = output.offset;
+            outIdx = 0;
+            foreach (i; 0 .. input.dims.length)
+            {
+                if (i != axis)
+                {
+                    outLinearIdx += inIndices[i] * output.strides[outIdx];
+                    outIdx++;
+                }
+            }
+            
+            // Accumulate
+            outData[outLinearIdx] += inData[inIter.front];
+            
+            inIter.popFront();
+        }
     }
     
     void max(TensorView output, TensorView input, size_t axis)
     {
-        // TODO: Implement proper axis reduction
-        assert(false, "Not implemented yet");
+        assert(output.elementSize == float.sizeof);
+        assert(input.elementSize == float.sizeof);
+        assert(axis < input.dims.length, "Axis out of bounds");
+        
+        // Validate output shape: should be input shape with axis dimension removed
+        assert(output.dims.length == input.dims.length - 1, "Output should have one fewer dimension");
+        size_t outIdx = 0;
+        foreach (i; 0 .. input.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(output.dims[outIdx] == input.dims[i], "Output shape mismatch");
+                outIdx++;
+            }
+        }
+        
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        auto inData = cast(float*)buffers[input.buffer.id].ptr;
+        
+        // Initialize output to -infinity
+        auto outIter = StrideIterator(output);
+        while (!outIter.empty)
+        {
+            outData[outIter.front] = -float.infinity;
+            outIter.popFront();
+        }
+        
+        // Iterate over input and take max
+        auto inIter = StrideIterator(input);
+        size_t[] inIndices = new size_t[input.dims.length];
+        
+        while (!inIter.empty)
+        {
+            // Get current input indices
+            size_t temp = inIter.front - input.offset;
+            foreach_reverse (i; 0 .. input.dims.length)
+            {
+                inIndices[i] = temp / input.strides[i];
+                temp %= input.strides[i];
+            }
+            
+            // Calculate output index (skip the reduced axis)
+            size_t outLinearIdx = output.offset;
+            outIdx = 0;
+            foreach (i; 0 .. input.dims.length)
+            {
+                if (i != axis)
+                {
+                    outLinearIdx += inIndices[i] * output.strides[outIdx];
+                    outIdx++;
+                }
+            }
+            
+            // Take max
+            import std.algorithm : max;
+            outData[outLinearIdx] = max(outData[outLinearIdx], inData[inIter.front]);
+            
+            inIter.popFront();
+        }
     }
     
     // Movement operations (create new views)
