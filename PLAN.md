@@ -1,0 +1,568 @@
+# TinyGrad-D: OpenGL Compute Shader Autograd Framework
+
+## Project Overview
+A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shaders for GPU acceleration. Inspired by tinygrad's philosophy of minimal operations and maximum simplicity.
+
+## Core Philosophy
+- **Minimal operation set**: Reduce all operations to a small set of primitives
+- **Linear computation graph**: Treat computation as a sequence of buffer operations
+- **CTFE/Templates**: Leverage D's compile-time features for zero-cost abstractions
+- **In-place operations**: Split initialization and computation for gradient accumulation
+- **Test-driven**: Every component fully unit tested
+
+## Technology Stack
+- **Language**: D (DMD/LDC)
+- **GPU Backend**: OpenGL 4.3+ Compute Shaders
+- **Build System**: DUB
+- **Testing**: D's built-in unittest
+
+---
+
+## Stage 1: Tensor Abstraction & Core Infrastructure
+
+### 1.1 Project Setup
+- [ ] Initialize DUB project structure
+- [ ] Set up OpenGL bindings (bindbc-opengl)
+- [ ] Create basic GLFW/SDL window context for GL initialization
+- [ ] Implement GL compute shader compilation/dispatch utilities
+
+### 1.2 Tensor Type System
+**File**: `source/tensor.d`
+
+- [ ] `struct TensorShape(size_t N)` - Compile-time dimensionality
+  - Dimensions array `size_t[N] dims`
+  - Stride array `size_t[N] strides`
+  - Offset `size_t offset`
+  - Total size calculation
+  - Contiguity checking
+
+- [ ] `struct TensorView(T, size_t N)` - Non-owning view
+  - Shape information
+  - Buffer reference (no ownership)
+  - Index calculation helpers
+  - CTFE index string generation for shader code
+
+- [ ] `struct Tensor(T, size_t N)` - Owning tensor
+  - OpenGL buffer handle (SSBO)
+  - TensorView for metadata
+  - Allocation/deallocation
+  - Host<->Device transfer
+  - Reshape/view operations (stride manipulation)
+
+### 1.3 Index Calculation & Shader Code Generation
+**File**: `source/indexing.d`
+
+- [ ] `string generateIndexExpr(size_t N)(string[N] indices)` - CTFE function
+  - Input: array of index variable names (e.g., `["i", "j", "k"]`)
+  - Output: GLSL expression string for linear index
+  - Formula: `offset + sum(indices[i] * strides[i])`
+  - Example: `"offset + i*stride0 + j*stride1 + k*stride2"`
+
+- [ ] Broadcasting rules implementation
+- [ ] Stride calculation for common operations (transpose, slice, etc.)
+
+### 1.4 Buffer Management
+**File**: `source/buffer.d`
+
+- [ ] `class GLBuffer` - OpenGL SSBO wrapper
+  - Allocation (glBufferData)
+  - Upload/download
+  - Binding to shader storage points
+  - Reference counting for safety
+
+### 1.5 Testing
+- [ ] Unit tests for shape calculations
+- [ ] Unit tests for stride/offset indexing
+- [ ] Unit tests for index expression generation
+- [ ] Integration tests for buffer operations
+
+---
+
+## Stage 2: Minimal Forward Operations
+
+### 2.1 Compute Shader Infrastructure
+**File**: `source/shader.d`
+
+- [ ] `class ComputeShader` - Shader compilation/execution
+  - Template-based shader generation
+  - Uniform/SSBO binding
+  - Dispatch with work group calculation
+  - Error handling
+
+- [ ] `mixin template ShaderGenerator` - CTFE shader code generation
+  - Generate complete shader from operation template
+  - Insert index calculations
+  - Handle type conversions
+
+### 2.2 Core Operations (Minimal Set)
+**File**: `source/ops.d`
+
+Following tinygrad's minimal ops philosophy:
+
+#### Unary Operations
+- [ ] **UnaryOps.NEG**: Negate
+- [ ] **UnaryOps.EXP**: Exponential
+- [ ] **UnaryOps.LOG**: Natural logarithm
+- [ ] **UnaryOps.RELU**: max(0, x)
+- [ ] **UnaryOps.SQRT**: Square root
+- [ ] **UnaryOps.SIN**: Sine (optional, can derive)
+
+#### Binary Operations
+- [ ] **BinaryOps.ADD**: Element-wise addition
+- [ ] **BinaryOps.MUL**: Element-wise multiplication
+- [ ] **BinaryOps.POW**: Power (can be derived from exp/log)
+- [ ] **BinaryOps.CMPEQ**: Comparison (for masking)
+
+#### Reduce Operations
+- [ ] **ReduceOps.SUM**: Sum along axis
+- [ ] **ReduceOps.MAX**: Max along axis
+
+#### Movement Operations
+- [ ] **MovementOps.RESHAPE**: View manipulation (no data movement)
+- [ ] **MovementOps.PERMUTE**: Transpose/permute dimensions
+- [ ] **MovementOps.EXPAND**: Broadcasting
+- [ ] **MovementOps.PAD**: Zero padding
+- [ ] **MovementOps.SHRINK**: Slicing
+
+#### Ternary Operations
+- [ ] **TernaryOps.WHERE**: Conditional selection (a ? b : c)
+
+### 2.3 Operation Implementation Pattern
+Each operation follows this pattern:
+
+```d
+// In-place operation: separate allocation from computation
+void opAdd(T, size_t N)(
+    ref Tensor!(T,N) output,  // Pre-allocated output buffer
+    ref Tensor!(T,N) a,
+    ref Tensor!(T,N) b
+) {
+    // 1. Generate shader code at compile time
+    enum shaderCode = generateBinaryOpShader!(T, N, "a + b");
+    
+    // 2. Compile/cache shader
+    auto shader = getOrCompileShader(shaderCode);
+    
+    // 3. Bind buffers
+    shader.bind(0, output.buffer);
+    shader.bind(1, a.buffer);
+    shader.bind(2, b.buffer);
+    
+    // 4. Set uniforms (strides, offsets, dims)
+    shader.setUniforms(output.shape, a.shape, b.shape);
+    
+    // 5. Dispatch
+    shader.dispatch(output.totalSize);
+}
+```
+
+### 2.4 Derived Operations
+Build complex ops from primitives:
+- [ ] SUB = ADD + NEG
+- [ ] DIV = MUL + POW(-1)
+- [ ] Sigmoid = 1 / (1 + exp(-x))
+- [ ] Tanh = (exp(2x) - 1) / (exp(2x) + 1)
+- [ ] Matrix multiply = RESHAPE + EXPAND + MUL + SUM
+
+### 2.5 Testing
+- [ ] Unit test each primitive operation
+- [ ] Test broadcasting behavior
+- [ ] Test stride/offset handling
+- [ ] Numerical accuracy tests (compare with CPU reference)
+- [ ] Performance benchmarks
+
+---
+
+## Stage 3: Autograd & Backward Pass
+
+### 3.1 Computation Graph
+**File**: `source/graph.d`
+
+- [ ] `struct Operation` - Recorded operation
+  - Operation type enum
+  - Input tensor IDs
+  - Output tensor ID
+  - Saved context (shapes, etc.)
+
+- [ ] `class ComputationGraph`
+  - Linear list of operations
+  - Tensor registry (ID -> Tensor mapping)
+  - Recording mode flag
+  - Topological ordering (already linear!)
+
+### 3.2 Gradient Tensors
+**File**: `source/autograd.d`
+
+- [ ] `struct GradTensor(T, size_t N)` - "Thick" tensor with gradient
+  - `Tensor!(T,N) data` - Forward pass data
+  - `Tensor!(T,N) grad` - Gradient accumulator
+  - `bool requiresGrad` - Track gradient flag
+  - `size_t id` - Unique identifier for graph
+
+### 3.3 Backward Pass Rules
+**File**: `source/backward.d`
+
+For each forward operation, implement backward:
+
+#### Unary Ops
+- [ ] NEG: `grad_input = -grad_output`
+- [ ] EXP: `grad_input = grad_output * exp(input)`
+- [ ] LOG: `grad_input = grad_output / input`
+- [ ] RELU: `grad_input = grad_output * (input > 0)`
+- [ ] SQRT: `grad_input = grad_output / (2 * sqrt(input))`
+
+#### Binary Ops
+- [ ] ADD: `grad_a = grad_out`, `grad_b = grad_out`
+- [ ] MUL: `grad_a = grad_out * b`, `grad_b = grad_out * a`
+- [ ] POW: `grad_a = grad_out * b * pow(a, b-1)`, `grad_b = grad_out * pow(a,b) * log(a)`
+
+#### Reduce Ops
+- [ ] SUM: `grad_input = expand(grad_output)` (broadcast back)
+- [ ] MAX: `grad_input = grad_output * (input == max)` (mask)
+
+#### Movement Ops
+- [ ] RESHAPE: `grad_input = reshape(grad_output, input_shape)`
+- [ ] PERMUTE: `grad_input = permute(grad_output, inverse_perm)`
+- [ ] EXPAND: `grad_input = sum(grad_output, expanded_axes)`
+- [ ] PAD: `grad_input = shrink(grad_output, unpad_region)`
+- [ ] SHRINK: `grad_input = pad(grad_output, original_shape)`
+
+### 3.4 Backward Pass Execution
+**File**: `source/autograd.d`
+
+- [ ] `void backward(ref GradTensor output, T gradValue = 1.0)`
+  - Initialize output.grad = gradValue
+  - Iterate operations in reverse
+  - For each op, compute input gradients
+  - Accumulate gradients (+=) into input tensors
+  - Handle in-place accumulation properly
+
+### 3.5 Forward-Backward Fusion
+**File**: `source/fusion.d`
+
+- [ ] `Operation[] fuseForwardBackward(Operation[] forward_ops)`
+  - Input: Forward pass operation sequence
+  - Output: Interleaved forward + backward operations
+  - Allocate gradient buffers
+  - Insert backward ops in reverse order
+  - Optimize buffer reuse
+
+### 3.6 Weight Update Pattern
+```d
+// Example usage pattern
+auto w = GradTensor!(float, 2)([784, 128], requiresGrad: true);
+auto x = GradTensor!(float, 2)([batch, 784], requiresGrad: false);
+
+// Forward
+auto h = matmul(x, w);
+auto loss = mse(h, target);
+
+// Backward
+loss.backward();
+
+// Update (in-place)
+w.data -= learningRate * w.grad;
+w.grad.zero_();  // Reset gradient accumulator
+```
+
+### 3.7 Testing
+- [ ] Gradient checking (numerical vs analytical)
+- [ ] Test each operation's backward pass
+- [ ] Test gradient accumulation
+- [ ] Test multi-path gradients (same tensor used multiple times)
+- [ ] Integration test: simple neural network training
+
+---
+
+## Stage 4: Neural Network Layers (Post-MVP)
+
+### 4.1 Layer Abstractions
+**File**: `source/nn.d`
+
+- [ ] `interface Layer(T, size_t N)` - Base layer interface
+- [ ] Linear layer
+- [ ] Convolution (via im2col + matmul)
+- [ ] Batch normalization
+- [ ] Dropout
+
+### 4.2 Optimizers
+**File**: `source/optim.d`
+
+- [ ] SGD
+- [ ] Adam
+- [ ] RMSprop
+
+### 4.3 Loss Functions
+**File**: `source/loss.d`
+
+- [ ] MSE
+- [ ] Cross-entropy
+- [ ] Binary cross-entropy
+
+---
+
+## Project Structure
+
+```
+tinygrad-d/
+├── dub.json                 # Project configuration
+├── PLAN.md                  # This file
+├── README.md                # User documentation
+├── source/
+│   ├── app.d                # Example/test application
+│   ├── tensor.d             # Tensor types (Stage 1)
+│   ├── indexing.d           # Index calculation (Stage 1)
+│   ├── buffer.d             # GL buffer management (Stage 1)
+│   ├── shader.d             # Compute shader infrastructure (Stage 2)
+│   ├── ops.d                # Forward operations (Stage 2)
+│   ├── graph.d              # Computation graph (Stage 3)
+│   ├── autograd.d           # Gradient tensors & backward (Stage 3)
+│   ├── backward.d           # Backward pass rules (Stage 3)
+│   ├── fusion.d             # Forward-backward fusion (Stage 3)
+│   ├── nn.d                 # Neural network layers (Stage 4)
+│   ├── optim.d              # Optimizers (Stage 4)
+│   └── loss.d               # Loss functions (Stage 4)
+├── shaders/                 # GLSL compute shader templates
+│   ├── unary.glsl
+│   ├── binary.glsl
+│   ├── reduce.glsl
+│   └── movement.glsl
+└── tests/
+    ├── test_tensor.d
+    ├── test_ops.d
+    ├── test_autograd.d
+    └── test_integration.d
+```
+
+---
+
+## Key Design Decisions
+
+### 1. In-Place Operations
+All operations split into:
+1. **Allocation**: Create output buffer
+2. **Computation**: Write to pre-allocated buffer
+
+This enables gradient accumulation without extra allocations:
+```d
+// Allocate once
+auto grad_w = Tensor!(float, 2)([784, 128]);
+grad_w.zero_();
+
+// Accumulate from multiple backward passes
+foreach (batch; batches) {
+    // ... forward pass ...
+    backward(loss);
+    // grad_w now contains accumulated gradients
+}
+```
+
+### 2. CTFE Shader Generation
+Generate shader code at compile time:
+```d
+enum shaderCode = q{
+    #version 430
+    layout(local_size_x = 256) in;
+    layout(std430, binding = 0) buffer Output { float out_data[]; };
+    layout(std430, binding = 1) buffer InputA { float a_data[]; };
+    layout(std430, binding = 2) buffer InputB { float b_data[]; };
+    
+    uniform uint offset_out, offset_a, offset_b;
+    uniform uint stride0_out, stride0_a, stride0_b;
+    // ... more strides ...
+    
+    void main() {
+        uint idx = gl_GlobalInvocationID.x;
+        // Generated index calculation
+        %s
+        out_data[out_idx] = a_data[a_idx] + b_data[b_idx];
+    }
+}.format(generateIndexExpr(...));
+```
+
+### 3. Minimal Operation Set
+Following tinygrad, derive everything from ~15 primitives:
+- Reduces code complexity
+- Easier to optimize backend
+- Simpler backward pass implementation
+- Trade slight performance for maintainability
+
+### 4. Linear Computation Graph
+No DAG complexity:
+- Operations recorded in execution order
+- Backward pass = reverse iteration
+- Simpler memory management
+- Easier debugging
+
+---
+
+## Development Workflow
+
+### Phase 1: Foundation (Stage 1)
+1. Set up project, GL context
+2. Implement tensor types with tests
+3. Verify index calculation correctness
+4. Test buffer upload/download
+
+### Phase 2: Forward Pass (Stage 2)
+1. Implement one operation (ADD) end-to-end
+2. Verify shader generation works
+3. Add remaining operations incrementally
+4. Build derived operations
+5. Performance testing
+
+### Phase 3: Autograd (Stage 3)
+1. Implement graph recording
+2. Add backward for one operation (ADD)
+3. Test gradient checking
+4. Add remaining backward passes
+5. Implement gradient accumulation
+6. Test simple training loop
+
+### Phase 4: Optimization & Features (Stage 4)
+1. Add common layers
+2. Implement optimizers
+3. Performance optimization
+4. Documentation
+
+---
+
+## Testing Strategy
+
+### Unit Tests
+- Every function has unittest block
+- Test edge cases (empty tensors, broadcasting, etc.)
+- Test numerical accuracy
+
+### Integration Tests
+- End-to-end forward pass
+- End-to-end backward pass
+- Simple network training (XOR, MNIST)
+
+### Gradient Checking
+```d
+// Numerical gradient
+auto eps = 1e-5;
+x.data[i] += eps;
+auto loss_plus = forward(x);
+x.data[i] -= 2*eps;
+auto loss_minus = forward(x);
+auto numerical_grad = (loss_plus - loss_minus) / (2*eps);
+
+// Analytical gradient
+backward(loss);
+auto analytical_grad = x.grad[i];
+
+assert(abs(numerical_grad - analytical_grad) < 1e-4);
+```
+
+---
+
+## Success Criteria
+
+### Stage 1 Complete
+- [ ] Can create tensors with arbitrary shapes/strides
+- [ ] Can upload/download data to/from GPU
+- [ ] Index calculation generates correct GLSL code
+- [ ] All unit tests pass
+
+### Stage 2 Complete
+- [ ] All primitive operations implemented
+- [ ] Can compute forward pass of simple network
+- [ ] Numerical results match CPU reference
+- [ ] Performance is reasonable (>100 GFLOPS on simple ops)
+
+### Stage 3 Complete
+- [ ] Can record computation graph
+- [ ] Backward pass computes correct gradients
+- [ ] Gradient checking passes for all operations
+- [ ] Can train simple network (XOR problem)
+- [ ] Can train on MNIST with >95% accuracy
+
+### Stage 4 Complete
+- [ ] Common layers implemented
+- [ ] Multiple optimizers available
+- [ ] Can train ResNet-like architecture
+- [ ] Documentation complete
+
+---
+
+## Future Enhancements (Beyond Scope)
+
+- Kernel fusion optimization
+- Multi-GPU support
+- Mixed precision training
+- Graph optimization passes
+- JIT compilation of operation sequences
+- CPU fallback backend
+- Vulkan compute backend
+- Model serialization
+- Distributed training
+
+---
+
+## Notes & Considerations
+
+### Memory Management
+- Use reference counting for buffers
+- Implement buffer pooling for efficiency
+- Consider arena allocation for temporary buffers
+
+### Error Handling
+- Validate shapes at compile time where possible
+- Runtime checks for dynamic operations
+- Clear error messages with operation context
+
+### Debugging
+- Add visualization of computation graph
+- Implement gradient checking utilities
+- Add profiling hooks for performance analysis
+
+### Performance
+- Start simple, optimize later
+- Profile before optimizing
+- Consider kernel fusion for common patterns
+- Benchmark against PyTorch/JAX for reference
+
+---
+
+## Getting Started
+
+1. Install dependencies:
+   ```bash
+   dub add bindbc-opengl
+   dub add bindbc-glfw  # or bindbc-sdl
+   ```
+
+2. Create basic GL context test:
+   ```bash
+   dub run
+   ```
+
+3. Implement Stage 1, test thoroughly
+
+4. Proceed to Stage 2
+
+---
+
+## Timeline Estimate
+
+- **Stage 1**: 1-2 weeks (foundation is critical)
+- **Stage 2**: 2-3 weeks (shader generation is complex)
+- **Stage 3**: 2-3 weeks (autograd is tricky)
+- **Stage 4**: 1-2 weeks (building on solid foundation)
+
+**Total**: 6-10 weeks for a working prototype
+
+---
+
+## Conclusion
+
+This is an ambitious but achievable project. D's compile-time features make it uniquely suited for this kind of metaprogramming-heavy framework. The key is to:
+
+1. **Start simple**: Get one operation working end-to-end
+2. **Test thoroughly**: Gradient checking catches bugs early
+3. **Iterate**: Add operations incrementally
+4. **Stay minimal**: Resist feature creep until core works
+
+The tinygrad philosophy of minimal operations is perfect for a project of this scope. Good luck! 🚀
