@@ -6,11 +6,8 @@
  */
 module symbolic;
 
-import std.traits : isIntegral;
-import std.meta : AliasSeq;
 import std.algorithm : sort;
 import std.conv : to;
-import std.array : array;
 
 /**
  * Canonicalize arguments at compile time using CTFE.
@@ -43,29 +40,11 @@ string _canonicalize(T...)()
     
     // Build the canonical type string
     string result = "Value!(";
+    result ~= coeff.to!string;
     
-    if (vars.length == 0)
+    foreach (var; vars)
     {
-        // Pure constant
-        result ~= coeff.to!string;
-    }
-    else if (coeff == 1)
-    {
-        // Variables only (omit coefficient of 1)
-        foreach (i, var; vars)
-        {
-            if (i > 0) result ~= ", ";
-            result ~= `"` ~ var ~ `"`;
-        }
-    }
-    else
-    {
-        // Coefficient and variables
-        result ~= coeff.to!string;
-        foreach (var; vars)
-        {
-            result ~= `, "` ~ var ~ `"`;
-        }
+        result ~= `, "` ~ var ~ `"`;
     }
     
     result ~= ")";
@@ -75,71 +54,44 @@ string _canonicalize(T...)()
 /**
  * Helper function to create a canonicalized Value.
  * This is the main entry point for creating Values.
+ * Use as: value!(args)()
  */
 template value(T...)
 {
-    mixin("alias value = " ~ _canonicalize!T() ~ ";");
+    auto value()
+    {
+        mixin("return " ~ _canonicalize!T() ~ "();");
+    }
 }
 
 /**
  * Symbolic value type representing products of integers and variables.
  * 
- * Examples:
- *   Value!5                    - constant 5
- *   Value!"batch"              - variable "batch"
- *   Value!(4, "n", "m")        - 4 * n * m
+ * Internally represented as (coefficient, variables[]) where:
+ * - coefficient is a long integer
+ * - variables is a sorted array of variable names
  * 
- * All Values should be created through the value!(...) helper to ensure canonicalization.
- * Direct construction of Value is allowed but may not be in canonical form.
+ * Examples:
+ *   Value!5                    - constant 5 (coefficient=5, vars=[])
+ *   Value!(1, "batch")         - variable "batch" (coefficient=1, vars=["batch"])
+ *   Value!(4, "m", "n")        - 4 * m * n (coefficient=4, vars=["m", "n"])
+ * 
+ * All Values should be created through the value!(...)() helper to ensure canonicalization.
  */
-struct Value(Args...)
+struct Value(long coeff, string[] vars...)
 {
-    alias CanonicalArgs = Args;
-    
-    /**
-     * Get the integer coefficient.
-     */
-    static long coefficient()
-    {
-        long coeff = 1;
-        static foreach (arg; Args)
-        {
-            static if (is(typeof(arg) : long))
-            {
-                coeff *= arg;
-            }
-        }
-        return coeff;
-    }
-    
-    /**
-     * Get the list of variables as a string array.
-     */
-    static string[] variables()
-    {
-        string[] vars;
-        static foreach (arg; Args)
-        {
-            static if (is(typeof(arg) == string))
-            {
-                vars ~= arg;
-            }
-        }
-        return vars;
-    }
+    enum long coefficient = coeff;
+    enum string[] variables = [vars];
     
     /**
      * Check if this Value contains a specific variable.
      */
     static bool hasVariable(string varName)
     {
-        static foreach (arg; Args)
+        foreach (v; variables)
         {
-            static if (is(typeof(arg) == string))
-            {
-                if (arg == varName)
-                    return true;
-            }
+            if (v == varName)
+                return true;
         }
         return false;
     }
@@ -149,19 +101,14 @@ struct Value(Args...)
      */
     static string toString()
     {
-        import std.conv : text;
-        
-        long coeff = coefficient();
-        string[] vars = variables();
-        
-        if (vars.length == 0)
-            return coeff.to!string;
+        if (variables.length == 0)
+            return coefficient.to!string;
         
         string result = "";
-        if (coeff != 1)
-            result = coeff.to!string ~ "*";
+        if (coefficient != 1)
+            result = coefficient.to!string ~ "*";
         
-        foreach (i, var; vars)
+        foreach (i, var; variables)
         {
             if (i > 0) result ~= "*";
             result ~= var;
@@ -173,39 +120,51 @@ struct Value(Args...)
     /**
      * Multiplication operator.
      */
-    auto opBinary(string op, RhsArgs...)(Value!RhsArgs rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "*")
     {
-        // Combine all arguments and canonicalize
-        return value!(Args, RhsArgs);
+        // Multiply coefficients and combine variables
+        enum newCoeff = coefficient * rhsCoeff;
+        
+        // Combine and sort variables at compile time
+        string[] combinedVars;
+        static foreach (v; variables)
+            combinedVars ~= v;
+        static foreach (v; rhsVars)
+            combinedVars ~= v;
+        sort(combinedVars);
+        
+        // Build result type string
+        string resultStr = "Value!(";
+        resultStr ~= newCoeff.to!string;
+        foreach (v; combinedVars)
+        {
+            resultStr ~= `, "` ~ v ~ `"`;
+        }
+        resultStr ~= ")";
+        
+        mixin("return " ~ resultStr ~ "();");
     }
     
     /**
      * Division operator with cancellation.
      */
-    auto opBinary(string op, RhsArgs...)(Value!RhsArgs rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "/")
     {
-        // Build lists of what we have and what we're dividing by
-        long lhsCoeff = coefficient();
-        string[] lhsVars = variables();
-        
-        long rhsCoeff = Value!RhsArgs.coefficient();
-        string[] rhsVars = Value!RhsArgs.variables();
-        
         // Check coefficient division
-        static assert(lhsCoeff % rhsCoeff == 0,
-            "Cannot divide " ~ lhsCoeff.stringof ~ " by " ~ rhsCoeff.stringof ~ 
+        static assert(coefficient % rhsCoeff == 0,
+            "Cannot divide " ~ coefficient.stringof ~ " by " ~ rhsCoeff.stringof ~ 
             " - result is not an integer");
         
-        long resultCoeff = lhsCoeff / rhsCoeff;
+        enum resultCoeff = coefficient / rhsCoeff;
         
         // Cancel variables
-        string[] resultVars = lhsVars.dup;
+        string[] resultVars = variables.dup;
         foreach (rhsVar; rhsVars)
         {
             bool found = false;
-            foreach (i, ref lhsVar; resultVars)
+            foreach (i, lhsVar; resultVars)
             {
                 if (lhsVar == rhsVar)
                 {
@@ -221,95 +180,75 @@ struct Value(Args...)
         }
         
         // Build result using mixin
-        string resultStr = "value!(";
-        if (resultCoeff != 1 || resultVars.length == 0)
+        string resultStr = "Value!(";
+        resultStr ~= resultCoeff.to!string;
+        foreach (var; resultVars)
         {
-            resultStr ~= resultCoeff.to!string;
-            if (resultVars.length > 0)
-                resultStr ~= ", ";
-        }
-        foreach (i, var; resultVars)
-        {
-            if (i > 0) resultStr ~= ", ";
-            resultStr ~= `"` ~ var ~ `"`;
+            resultStr ~= `, "` ~ var ~ `"`;
         }
         resultStr ~= ")";
         
-        mixin("return " ~ resultStr ~ ";");
+        mixin("return " ~ resultStr ~ "();");
     }
     
     /**
      * Addition operator (only for equal types).
      */
-    auto opBinary(string op, RhsArgs...)(Value!RhsArgs rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "+")
     {
-        // Check that types are equal
-        static assert(is(value!Args == value!RhsArgs),
+        // Check that variables match
+        static assert(variables == rhsVars,
             "Cannot add different symbolic values: " ~ 
-            value!Args.toString() ~ " + " ~ value!RhsArgs.toString());
+            toString() ~ " + " ~ Value!(rhsCoeff, rhsVars).toString());
         
         // Add coefficients
-        long newCoeff = coefficient() + Value!RhsArgs.coefficient();
-        string[] vars = variables();
+        enum newCoeff = coefficient + rhsCoeff;
         
         // Build result
-        string resultStr = "value!(";
-        if (newCoeff != 1 || vars.length == 0)
+        string resultStr = "Value!(";
+        resultStr ~= newCoeff.to!string;
+        foreach (var; variables)
         {
-            resultStr ~= newCoeff.to!string;
-            if (vars.length > 0)
-                resultStr ~= ", ";
-        }
-        foreach (i, var; vars)
-        {
-            if (i > 0) resultStr ~= ", ";
-            resultStr ~= `"` ~ var ~ `"`;
+            resultStr ~= `, "` ~ var ~ `"`;
         }
         resultStr ~= ")";
         
-        mixin("return " ~ resultStr ~ ";");
+        mixin("return " ~ resultStr ~ "();");
     }
     
     /**
      * Subtraction operator (only for equal types).
      */
-    auto opBinary(string op, RhsArgs...)(Value!RhsArgs rhs) const
+    auto opBinary(string op, long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
         if (op == "-")
     {
-        // Check that types are equal
-        static assert(is(value!Args == value!RhsArgs),
+        // Check that variables match
+        static assert(variables == rhsVars,
             "Cannot subtract different symbolic values: " ~ 
-            value!Args.toString() ~ " - " ~ value!RhsArgs.toString());
+            toString() ~ " - " ~ Value!(rhsCoeff, rhsVars).toString());
         
         // Subtract coefficients
-        long newCoeff = coefficient() - Value!RhsArgs.coefficient();
-        string[] vars = variables();
+        enum newCoeff = coefficient - rhsCoeff;
         
         // Build result
-        string resultStr = "value!(";
-        if (newCoeff != 1 || vars.length == 0)
+        string resultStr = "Value!(";
+        resultStr ~= newCoeff.to!string;
+        foreach (var; variables)
         {
-            resultStr ~= newCoeff.to!string;
-            if (vars.length > 0)
-                resultStr ~= ", ";
-        }
-        foreach (i, var; vars)
-        {
-            if (i > 0) resultStr ~= ", ";
-            resultStr ~= `"` ~ var ~ `"`;
+            resultStr ~= `, "` ~ var ~ `"`;
         }
         resultStr ~= ")";
         
-        mixin("return " ~ resultStr ~ ";");
+        mixin("return " ~ resultStr ~ "();");
     }
     
     /**
      * Equality comparison.
      */
-    bool opEquals(RhsArgs...)(Value!RhsArgs rhs) const
+    bool opEquals(long rhsCoeff, string[] rhsVars...)(Value!(rhsCoeff, rhsVars) rhs) const
     {
-        return is(value!Args == value!RhsArgs);
+        return coefficient == rhsCoeff && variables == rhsVars;
     }
 }
 
@@ -317,48 +256,45 @@ struct Value(Args...)
 unittest
 {
     // Test basic constant
-    static assert(is(value!5 == Value!5));
+    static assert(is(typeof(value!5()) == Value!5));
     
     // Test basic variable
-    static assert(is(value!"n" == Value!"n"));
+    static assert(is(typeof(value!"n"()) == Value!(1, "n")));
     
     // Test product with canonicalization
-    static assert(is(value!(2, 3, "n") == Value!(6, "n")));
+    static assert(is(typeof(value!(2, 3, "n")()) == Value!(6, "n")));
     
     // Test variable sorting
-    static assert(is(value!("z", "a", "m") == Value!("a", "m", "z")));
+    static assert(is(typeof(value!("z", "a", "m")()) == Value!(1, "a", "m", "z")));
     
     // Test mixed
-    static assert(is(value!(4, "foo", 2, "bar") == Value!(8, "bar", "foo")));
-    
-    // Test coefficient of 1 omission
-    static assert(is(value!(1, "n") == Value!"n"));
+    static assert(is(typeof(value!(4, "foo", 2, "bar")()) == Value!(8, "bar", "foo")));
     
     // Test multiplication
-    static assert(is(value!(2, "n") * value!(3, "m") == value!(6, "m", "n")));
-    static assert(is(value!4 * value!"batch" == value!(4, "batch")));
+    static assert(is(typeof(value!(2, "n")() * value!(3, "m")()) == Value!(6, "m", "n")));
+    static assert(is(typeof(value!4() * value!"batch"()) == Value!(4, "batch")));
     
     // Test division with cancellation
-    static assert(is(value!(6, "n") / value!2 == value!(3, "n")));
-    static assert(is(value!(4, "n") / value!"n" == value!4));
-    static assert(is(value!(12, "m", "n") / value!(3, "n") == value!(4, "m")));
+    static assert(is(typeof(value!(6, "n")() / value!2()) == Value!(3, "n")));
+    static assert(is(typeof(value!(4, "n")() / value!"n"()) == Value!4));
+    static assert(is(typeof(value!(12, "m", "n")() / value!(3, "n")()) == Value!(4, "m")));
     
     // Test addition (same type)
-    static assert(is(value!(2, "n") + value!(3, "n") == value!(5, "n")));
-    static assert(is(value!4 + value!3 == value!7));
+    static assert(is(typeof(value!(2, "n")() + value!(3, "n")()) == Value!(5, "n")));
+    static assert(is(typeof(value!4() + value!3()) == Value!7));
     
     // Test subtraction (same type)
-    static assert(is(value!(5, "n") - value!(2, "n") == value!(3, "n")));
+    static assert(is(typeof(value!(5, "n")() - value!(2, "n")()) == Value!(3, "n")));
     
     // Test equality
-    static assert(value!(4, "n") == value!(4, "n"));
-    static assert(value!(2, "n") != value!(3, "n"));
+    static assert(value!(4, "n")() == value!(4, "n")());
+    static assert(value!(2, "n")() != value!(3, "n")());
     
     // Test helper functions
-    static assert(value!(6, "n", "m").coefficient() == 6);
-    static assert(value!(6, "n", "m").variables() == ["m", "n"]);
-    static assert(value!(6, "n", "m").hasVariable("n"));
-    static assert(!value!(6, "n", "m").hasVariable("k"));
+    static assert(Value!(6, "m", "n").coefficient == 6);
+    static assert(Value!(6, "m", "n").variables == ["m", "n"]);
+    static assert(Value!(6, "m", "n").hasVariable("n"));
+    static assert(!Value!(6, "m", "n").hasVariable("k"));
 }
 
 // Compile-time error tests (commented out, would fail compilation)
