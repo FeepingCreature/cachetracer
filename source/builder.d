@@ -11,7 +11,7 @@ import backend;
 import symbolic;
 import tensor;
 import std.conv : to;
-import std.meta : AliasSeq;
+import std.meta;
 
 /**
  * Typed tensor reference.
@@ -20,7 +20,7 @@ import std.meta : AliasSeq;
  * that carries compile-time type information.
  */
 struct TensorValue(T, Shapes...)
-    if (ValidateShapes!Shapes)
+if (allSatisfy!(isValue, Shapes))
 {
     alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
@@ -31,7 +31,7 @@ struct TensorValue(T, Shapes...)
     /**
      * Get runtime dimensions.
      */
-    size_t[] dims() const
+    immutable(size_t)[] dims() const
     {
         return view.dims;
     }
@@ -39,7 +39,7 @@ struct TensorValue(T, Shapes...)
     /**
      * Get strides.
      */
-    size_t[] strides() const
+    immutable(size_t)[] strides() const
     {
         return view.strides;
     }
@@ -101,8 +101,8 @@ struct TypedBuilder
         // Create view
         auto view = TensorView(
             bufferID,
-            runtimeDims.dup,
-            strides,
+            runtimeDims.idup,
+            strides.idup,
             0,
             T.sizeof
         );

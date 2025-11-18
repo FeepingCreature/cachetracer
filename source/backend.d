@@ -35,8 +35,8 @@ struct BufferID
 struct TensorView
 {
     BufferID buffer;      // Which buffer this tensor views
-    size_t[] dims;        // Runtime dimensions
-    size_t[] strides;     // Strides (in elements)
+    immutable(size_t)[] dims;        // Runtime dimensions
+    immutable(size_t)[] strides;     // Strides (in elements)
     size_t offset;        // Offset into buffer (in elements)
     size_t elementSize;   // Size of each element in bytes
     
@@ -334,7 +334,7 @@ class CPUBackend : Backend
         return TensorView(
             input.buffer,
             newDims.dup,
-            newStrides,
+            newStrides.idup,
             input.offset,
             input.elementSize
         );
@@ -355,8 +355,8 @@ class CPUBackend : Backend
         
         return TensorView(
             input.buffer,
-            newDims,
-            newStrides,
+            newDims.idup,
+            newStrides.idup,
             input.offset,
             input.elementSize
         );
@@ -380,8 +380,8 @@ class CPUBackend : Backend
         
         return TensorView(
             input.buffer,
-            newDims,
-            input.strides.dup,
+            newDims.idup,
+            input.strides.idup,
             newOffset,
             input.elementSize
         );

@@ -4,9 +4,8 @@
 module tensor;
 
 import symbolic;
-import std.traits : isNumeric;
 import std.conv : to;
-import std.meta : AliasSeq;
+import std.meta;
 
 /**
  * Extract the rank (number of dimensions) from a Shapes tuple.
@@ -16,18 +15,7 @@ template Rank(Shapes...)
     enum size_t Rank = Shapes.length;
 }
 
-/**
- * Validate that all Shapes are Value types.
- */
-template ValidateShapes(Shapes...)
-{
-    static foreach (i, Shape; Shapes)
-    {
-        static assert(is(Shape : Value!(coeff, vars), long coeff, string[] vars),
-            "Shape parameter " ~ i.stringof ~ " must be a Value type");
-    }
-    enum bool ValidateShapes = true;
-}
+enum isValue(alias value) = is(typeof(value) : Value!(coeff, vars), long coeff, string[] vars);
 
 /**
  * Tensor type with compile-time shape checking.
@@ -48,7 +36,7 @@ template ValidateShapes(Shapes...)
  *   auto tensor = Tensor!(float, value!784, value!128)(buf, [784, 128]);
  */
 struct Tensor(T, Shapes...)
-    if (ValidateShapes!Shapes)
+if (allSatisfy!(isValue, Shapes))
 {
     alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
