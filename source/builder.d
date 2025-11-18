@@ -1,53 +1,49 @@
 /**
- * TypedBuilder - Compile-time type-safe wrapper around Backend.
+ * TypedBuilder - Compile-time type-safe graph builder.
  * 
- * This is the main user-facing API for tensor operations.
+ * This is the main user-facing API for building computation graphs.
  * 
  * KEY CONCEPTS:
- * - TensorValue!(T, Shapes...): Typed reference to a backend tensor
- *   - T: Element type (float, double, etc.)
- *   - Shapes: Compile-time shape specification using Value types
- *   - Example: TensorValue!(float, value!"batch", value!784, value!10)
+ * - TypedParameter/TypedNode: Typed wrappers around OpNodes
+ *   - Carry compile-time type information (T, Shapes...)
+ *   - Build OpGraph structure
+ *   - Enable compile-time shape checking
  * 
- * - All operations are IN-PLACE and mutating
- *   - You allocate output buffers first
- *   - Operations write results into pre-allocated buffers
- *   - This enables gradient accumulation without extra allocations
- * 
- * - Compile-time shape checking
- *   - Shapes must match exactly (enforced by type system)
- *   - Symbolic dimensions (value!"batch") can be any runtime size
- *   - Constant dimensions (value!784) must match at runtime
+ * - Pure functional API
+ *   - Operations return new nodes (not tensors)
+ *   - Graph is built, not executed
+ *   - Use Evaluator to execute the graph
  * 
  * USAGE:
- *   auto builder = TypedBuilder(new CPUBackend());
- *   auto a = builder.allocate!(float, value!10)([10]);
- *   auto b = builder.allocate!(float, value!10)([10]);
- *   auto c = builder.allocate!(float, value!10)([10]);
- *   builder.add(c, a, b);  // c = a + b (in-place)
+ *   auto builder = TypedBuilder(backend);
+ *   auto x = builder.parameter!(float, value!10)([10]);
+ *   auto y = builder.parameter!(float, value!10)([10]);
+ *   auto z = builder.add(x, y);  // Returns TypedNode
+ *   
+ *   auto evaluator = new Evaluator(backend, z.node);
+ *   auto result = evaluator.materialize();  // Execute graph
  */
 module builder;
 
 import backend;
+import opgraph;
 import symbolic;
 import tensor;
 import std.conv : to;
 import std.meta;
 
 /**
- * Typed tensor reference.
- * 
- * This is a lightweight wrapper around a backend TensorView
- * that carries compile-time type information.
+ * Typed parameter wrapper.
+ * Wraps a ParameterNode with compile-time type information.
  */
-struct TensorValue(T, Shapes...)
+struct TypedParameter(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
     alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
     enum size_t rank = Rank!Shapes;
     
-    TensorView view;  // Backend view
+    ParameterNode node;
     
     /**
      * Get runtime dimensions.
@@ -55,28 +51,45 @@ if (allSatisfy!(isValue, Shapes))
     size_t[Shapes.length] dims() const
     {
         size_t[Shapes.length] result;
-        static foreach (i, Shape; Shapes) result[i] = view.dims[i];
+        static foreach (i, Shape; Shapes) result[i] = node.data.dims[i];
         return result;
-    }
-    
-    /**
-     * Get strides.
-     */
-    immutable(size_t)[] strides() const
-    {
-        return view.strides;
     }
 }
 
 /**
- * TypedBuilder - Type-safe tensor operation builder.
+ * Typed intermediate node wrapper.
+ * Wraps an OpNode with compile-time type information.
+ */
+struct TypedNode(T, Shapes...)
+if (allSatisfy!(isValue, Shapes))
+{
+    alias ElementType = T;
+    alias ShapeTypes = AliasSeq!Shapes;
+    enum size_t rank = Rank!Shapes;
+    
+    OpNode node;
+    size_t[Shapes.length] runtimeDims;  // Store dims for shape inference
+    
+    /**
+     * Get runtime dimensions.
+     */
+    size_t[Shapes.length] dims() const
+    {
+        return runtimeDims;
+    }
+}
+
+/**
+ * TypedBuilder - Type-safe computation graph builder.
  * 
  * Usage:
- *   auto builder = TypedBuilder(new CPUBackend());
- *   auto a = builder.allocate!(float, value!10)([10]);
- *   auto b = builder.allocate!(float, value!10)([10]);
- *   auto c = builder.allocate!(float, value!10)([10]);
- *   builder.add(c, a, b);  // c = a + b (in-place)
+ *   auto builder = TypedBuilder(backend);
+ *   auto x = builder.parameter!(float, value!10)([10]);
+ *   auto y = builder.parameter!(float, value!10)([10]);
+ *   auto z = builder.add(x, y);  // Builds graph
+ *   
+ *   auto evaluator = new Evaluator(backend, z.node);
+ *   auto result = evaluator.materialize();  // Executes graph
  */
 struct TypedBuilder
 {
@@ -88,10 +101,12 @@ struct TypedBuilder
     }
     
     /**
-     * Allocate a new tensor.
-     * Returns a typed tensor reference.
+     * Create a parameter node (trainable or input data).
+     * Returns a typed parameter wrapper.
      */
-    TensorValue!(T, Shapes) allocate(T, Shapes...)(size_t[Shapes.length] runtimeDims...)
+    TypedParameter!(T, Shapes) parameter(T, Shapes...)(
+        size_t[Shapes.length] runtimeDims,
+        bool requiresGrad = true)
     {
         // Validate constant dimensions
         static foreach (i, Shape; Shapes)
@@ -109,8 +124,9 @@ struct TypedBuilder
         foreach (dim; runtimeDims)
             totalElements *= dim;
         
-        // Allocate buffer
-        auto bufferID = backend.allocate(totalElements * T.sizeof);
+        // Allocate data and gradient buffers
+        auto dataBuffer = backend.allocate(totalElements * T.sizeof);
+        auto gradBuffer = backend.allocate(totalElements * T.sizeof);
         
         // Calculate strides
         size_t[] strides = new size_t[Shapes.length];
@@ -121,208 +137,223 @@ struct TypedBuilder
                 strides[i] = strides[i + 1] * runtimeDims[i + 1];
         }
         
-        // Create view
-        auto view = TensorView(
-            bufferID,
+        // Create views
+        auto dataView = TensorView(
+            dataBuffer,
+            runtimeDims.idup,
+            strides.idup,
+            0,
+            T.sizeof
+        );
+        auto gradView = TensorView(
+            gradBuffer,
             runtimeDims.idup,
             strides.idup,
             0,
             T.sizeof
         );
         
-        return TensorValue!(T, Shapes)(view);
+        // Zero gradient
+        backend.zero(gradView);
+        
+        // Create parameter node
+        auto node = new ParameterNode(dataView, gradView, requiresGrad);
+        
+        return TypedParameter!(T, Shapes)(node);
     }
     
     /**
-     * Free a tensor's buffer.
+     * Upload data to a parameter.
      */
-    void free(T, Shapes...)(TensorValue!(T, Shapes) tensor)
+    void upload(T, Shapes...)(TypedParameter!(T, Shapes) param, const T[] data)
     {
-        backend.free(tensor.view.buffer);
+        assert(data.length == param.node.data.totalSize());
+        backend.upload(param.node.data.buffer, cast(const ubyte[])data);
     }
     
     /**
-     * Fill tensor with zeros (in-place).
+     * Download data from a parameter.
      */
-    void zero(T, Shapes...)(TensorValue!(T, Shapes) tensor)
+    T[] download(T, Shapes...)(TypedParameter!(T, Shapes) param)
     {
-        backend.zero(tensor.view);
+        auto bytes = backend.download(param.node.data.buffer, param.node.data.totalSize() * T.sizeof);
+        return cast(T[])bytes;
     }
     
-    /**
-     * Copy tensor (in-place write to dst).
-     */
-    void copy(T, Shapes...)(
-        TensorValue!(T, Shapes) dst,
-        TensorValue!(T, Shapes) src)
-    {
-        backend.copy(dst.view, src.view);
-    }
-    
-    // Unary operations (pure - allocate and return new tensor)
-    
-    auto neg(T, Shapes...)(TensorValue!(T, Shapes) input)
-    {
-        auto output = allocate!(T, Shapes)(input.dims);
-        backend.neg(output.view, input.view);
-        return output;
-    }
-    
-    auto exp(T, Shapes...)(TensorValue!(T, Shapes) input)
-    {
-        auto output = allocate!(T, Shapes)(input.dims);
-        backend.exp(output.view, input.view);
-        return output;
-    }
-    
-    auto log(T, Shapes...)(TensorValue!(T, Shapes) input)
-    {
-        auto output = allocate!(T, Shapes)(input.dims);
-        backend.log(output.view, input.view);
-        return output;
-    }
-    
-    auto relu(T, Shapes...)(TensorValue!(T, Shapes) input)
-    {
-        auto output = allocate!(T, Shapes)(input.dims);
-        backend.relu(output.view, input.view);
-        return output;
-    }
-    
-    auto sqrt(T, Shapes...)(TensorValue!(T, Shapes) input)
-    {
-        auto output = allocate!(T, Shapes)(input.dims);
-        backend.sqrt(output.view, input.view);
-        return output;
-    }
-    
-    // Matrix multiplication (pure - allocate and return new tensor)
-    auto matmul(T, B, M, K, N)(
-        TensorValue!(T, B, M) a,
-        TensorValue!(T, K, N) b)
-    {
-        // Infer output shape: (B, M) @ (K, N) -> (B, N)
-        // Note: This is simplified - real matmul needs proper shape inference
-        static assert(is(M == K), "Inner dimensions must match for matmul");
-        auto output = allocate!(T, B, N)([a.dims[0], b.dims[1]]);
-        backend.matmul(output.view, a.view, b.view);
-        return output;
-    }
-    
-    // Binary operations (pure - allocate and return new tensor)
+    // Binary operations - build graph nodes
     
     auto add(T, Shapes...)(
-        TensorValue!(T, Shapes) a,
-        TensorValue!(T, Shapes) b)
+        TypedParameter!(T, Shapes) a,
+        TypedParameter!(T, Shapes) b)
     {
-        auto output = allocate!(T, Shapes)(a.dims);
-        backend.add(output.view, a.view, b.view);
-        return output;
+        auto node = new AddNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
+    }
+    
+    auto add(T, Shapes...)(
+        TypedNode!(T, Shapes) a,
+        TypedParameter!(T, Shapes) b)
+    {
+        auto node = new AddNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
+    }
+    
+    auto add(T, Shapes...)(
+        TypedParameter!(T, Shapes) a,
+        TypedNode!(T, Shapes) b)
+    {
+        auto node = new AddNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
+    }
+    
+    auto add(T, Shapes...)(
+        TypedNode!(T, Shapes) a,
+        TypedNode!(T, Shapes) b)
+    {
+        auto node = new AddNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
     }
     
     auto mul(T, Shapes...)(
-        TensorValue!(T, Shapes) a,
-        TensorValue!(T, Shapes) b)
+        TypedParameter!(T, Shapes) a,
+        TypedParameter!(T, Shapes) b)
     {
-        auto output = allocate!(T, Shapes)(a.dims);
-        backend.mul(output.view, a.view, b.view);
-        return output;
+        auto node = new MulNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
+    }
+    
+    auto mul(T, Shapes...)(
+        TypedNode!(T, Shapes) a,
+        TypedNode!(T, Shapes) b)
+    {
+        auto node = new MulNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
     }
     
     auto sub(T, Shapes...)(
-        TensorValue!(T, Shapes) a,
-        TensorValue!(T, Shapes) b)
+        TypedNode!(T, Shapes) a,
+        TypedParameter!(T, Shapes) b)
     {
-        auto output = allocate!(T, Shapes)(a.dims);
-        backend.sub(output.view, a.view, b.view);
-        return output;
+        auto node = new SubNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
     }
     
-    auto div(T, Shapes...)(
-        TensorValue!(T, Shapes) a,
-        TensorValue!(T, Shapes) b)
+    auto sub(T, Shapes...)(
+        TypedNode!(T, Shapes) a,
+        TypedNode!(T, Shapes) b)
     {
-        auto output = allocate!(T, Shapes)(a.dims);
-        backend.div(output.view, a.view, b.view);
-        return output;
+        auto node = new SubNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, Shapes)(node, a.dims);
     }
     
-    // Upload/download for CPU access
+    // Unary operations - build graph nodes
     
-    void upload(T, Shapes...)(TensorValue!(T, Shapes) tensor, const T[] data)
+    auto relu(T, Shapes...)(TypedNode!(T, Shapes) input)
     {
-        assert(data.length == tensor.view.totalSize());
-        backend.upload(tensor.view.buffer, cast(const ubyte[])data);
+        auto node = new ReluNode();
+        node.inputs = [input.node];
+        return TypedNode!(T, Shapes)(node, input.dims);
     }
     
-    T[] download(T, Shapes...)(TensorValue!(T, Shapes) tensor)
+    auto neg(T, Shapes...)(TypedNode!(T, Shapes) input)
     {
-        auto bytes = backend.download(tensor.view.buffer, tensor.view.totalSize() * T.sizeof);
-        return cast(T[])bytes;
+        auto node = new NegNode();
+        node.inputs = [input.node];
+        return TypedNode!(T, Shapes)(node, input.dims);
+    }
+    
+    // Matrix multiplication - build graph node
+    // For now, simplified to 2D only
+    auto matmul(T, M, K, N)(
+        TypedParameter!(T, M, K) a,
+        TypedParameter!(T, K, N) b)
+    {
+        auto node = new MatMulNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, M, N)(node, [a.dims[0], b.dims[1]]);
+    }
+    
+    auto matmul(T, M, K, N)(
+        TypedNode!(T, M, K) a,
+        TypedParameter!(T, K, N) b)
+    {
+        auto node = new MatMulNode();
+        node.inputs = [a.node, b.node];
+        return TypedNode!(T, M, N)(node, [a.dims[0], b.dims[1]]);
     }
 }
 
-@("TypedBuilder allocation")
+@("TypedBuilder parameter creation")
 unittest
 {
-    auto builder = TypedBuilder(new CPUBackend());
-    auto a = builder.allocate!(float, value!10)([10]);
+    import evaluator;
+    
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
+    
+    auto a = builder.parameter!(float, value!10)([10]);
     assert(a.dims == [10]);
-    assert(a.strides == [1]);
-    builder.free(a);
+    
+    // Upload and download
+    builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f]);
+    auto data = builder.download(a);
+    assert(data[0] == 1.0f);
+    assert(data[9] == 10.0f);
 }
 
-@("TypedBuilder operations")
+@("TypedBuilder graph building")
 unittest
 {
-    auto builder = TypedBuilder(new CPUBackend());
-    auto a = builder.allocate!(float, value!5)([5]);
-    auto b = builder.allocate!(float, value!5)([5]);
+    import evaluator;
+    import dshould;
     
-    // Upload data
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
+    
+    // Build graph: (a + b) * c
+    auto a = builder.parameter!(float, value!5)([5]);
+    auto b = builder.parameter!(float, value!5)([5]);
+    auto c = builder.parameter!(float, value!5)([5]);
+    
     builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     builder.upload(b, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+    builder.upload(c, [2.0f, 2.0f, 2.0f, 2.0f, 2.0f]);
     
-    // Add (pure API - returns new tensor)
-    auto c = builder.add(a, b);
-    auto result = builder.download(c);
-    assert(result == [11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
+    auto sum = builder.add(a, b);
+    auto result = builder.mul(sum, c);
     
-    // Multiply (pure API - returns new tensor)
-    auto d = builder.mul(a, b);
-    result = builder.download(d);
-    assert(result == [10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
+    // Execute graph
+    auto evaluator = new Evaluator(backend, result.node);
+    auto output = evaluator.materialize();
     
-    builder.free(a);
-    builder.free(b);
-    builder.free(c);
-    builder.free(d);
-}
-
-@("TypedBuilder symbolic dimensions")
-unittest
-{
-    auto builder = TypedBuilder(new CPUBackend());
-    auto a = builder.allocate!(float, value!"batch", value!10)([32, 10]);
-    assert(a.dims == [32, 10]);
-    assert(a.strides == [10, 1]);
-    builder.free(a);
+    auto resultData = cast(float[])backend.download(output.buffer, 5 * float.sizeof);
+    resultData.should.equal([22.0f, 44.0f, 66.0f, 88.0f, 110.0f]);
 }
 
 @("TypedBuilder compile-time type checking")
 unittest
 {
-    auto builder = TypedBuilder(new CPUBackend());
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
     
     // These should compile
-    auto a = builder.allocate!(float, value!10)([10]);
-    auto b = builder.allocate!(float, value!10)([10]);
+    auto a = builder.parameter!(float, value!10)([10]);
+    auto b = builder.parameter!(float, value!10)([10]);
     auto c = builder.add(a, b);
     
     // These should fail at compile time (shape mismatch)
     static assert(!__traits(compiles, {
-        auto a = builder.allocate!(float, value!10)([10]);
-        auto b = builder.allocate!(float, value!20)([20]);
+        auto builder = TypedBuilder(new CPUBackend());
+        auto a = builder.parameter!(float, value!10)([10]);
+        auto b = builder.parameter!(float, value!20)([20]);
         auto c = builder.add(a, b);  // ERROR: shapes don't match
     }));
 }
