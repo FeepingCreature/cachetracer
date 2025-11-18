@@ -5,8 +5,8 @@
     "copyright": "Copyright © 2025",
     "license": "MIT",
     "targetType": "executable",
-    "sourcePaths": ["source"],
-    "importPaths": ["source"],
+    "sourcePaths": ["source", "tests"],
+    "importPaths": ["source", "tests"],
     "dependencies": {
     },
     "configurations": [
