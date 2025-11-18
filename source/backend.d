@@ -148,6 +148,13 @@ interface Backend
     void sum(TensorView output, TensorView input, size_t axis);
     void max(TensorView output, TensorView input, size_t axis);
     
+    // Broadcast operation: expand reduced tensor back to original shape
+    // Used for sum/max backward passes
+    void broadcast(TensorView output, TensorView input, size_t axis);
+    
+    // Max backward: set gradient where input == max_output
+    void maxBackward(TensorView gradInput, TensorView gradOutput, TensorView input, TensorView output, size_t axis);
+    
     // Movement operations (these just create new views, no data movement)
     TensorView reshape(TensorView input, size_t[] newDims);
     TensorView permute(TensorView input, size_t[] axes);
@@ -630,6 +637,112 @@ class CPUBackend : Backend
             // Take max
             import std.algorithm : max;
             outData[outLinearIdx] = max(outData[outLinearIdx], inData[inIter.front]);
+            
+            inIter.popFront();
+        }
+    }
+    
+    void broadcast(TensorView output, TensorView input, size_t axis)
+    {
+        assert(output.elementSize == float.sizeof);
+        assert(input.elementSize == float.sizeof);
+        assert(axis < output.dims.length, "Axis out of bounds");
+        
+        // Validate input shape: should be output shape with axis dimension removed
+        assert(input.dims.length == output.dims.length - 1, "Input should have one fewer dimension");
+        size_t inIdx = 0;
+        foreach (i; 0 .. output.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(input.dims[inIdx] == output.dims[i], "Shape mismatch");
+                inIdx++;
+            }
+        }
+        
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        auto inData = cast(float*)buffers[input.buffer.id].ptr;
+        
+        // Iterate over output and copy from input (broadcasting)
+        auto outIter = StrideIterator(output);
+        size_t[] outIndices = new size_t[output.dims.length];
+        
+        while (!outIter.empty)
+        {
+            // Get current output indices
+            size_t temp = outIter.front - output.offset;
+            foreach_reverse (i; 0 .. output.dims.length)
+            {
+                outIndices[i] = temp / output.strides[i];
+                temp %= output.strides[i];
+            }
+            
+            // Calculate input index (skip the broadcast axis)
+            size_t inLinearIdx = input.offset;
+            inIdx = 0;
+            foreach (i; 0 .. output.dims.length)
+            {
+                if (i != axis)
+                {
+                    inLinearIdx += outIndices[i] * input.strides[inIdx];
+                    inIdx++;
+                }
+            }
+            
+            // Copy (broadcast)
+            outData[outIter.front] = inData[inLinearIdx];
+            
+            outIter.popFront();
+        }
+    }
+    
+    void maxBackward(TensorView gradInput, TensorView gradOutput, TensorView input, TensorView output, size_t axis)
+    {
+        assert(gradInput.elementSize == float.sizeof);
+        assert(gradOutput.elementSize == float.sizeof);
+        assert(input.elementSize == float.sizeof);
+        assert(output.elementSize == float.sizeof);
+        assert(axis < input.dims.length, "Axis out of bounds");
+        
+        auto gradInData = cast(float*)buffers[gradInput.buffer.id].ptr;
+        auto gradOutData = cast(float*)buffers[gradOutput.buffer.id].ptr;
+        auto inData = cast(float*)buffers[input.buffer.id].ptr;
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        
+        // Zero gradient first
+        zero(gradInput);
+        
+        // Iterate over input and set gradient where input == max
+        auto inIter = StrideIterator(input);
+        size_t[] inIndices = new size_t[input.dims.length];
+        
+        while (!inIter.empty)
+        {
+            // Get current input indices
+            size_t temp = inIter.front - input.offset;
+            foreach_reverse (i; 0 .. input.dims.length)
+            {
+                inIndices[i] = temp / input.strides[i];
+                temp %= input.strides[i];
+            }
+            
+            // Calculate output index (skip the reduced axis)
+            size_t outLinearIdx = output.offset;
+            size_t outIdx = 0;
+            foreach (i; 0 .. input.dims.length)
+            {
+                if (i != axis)
+                {
+                    outLinearIdx += inIndices[i] * output.strides[outIdx];
+                    outIdx++;
+                }
+            }
+            
+            // Set gradient if this element is the max
+            if (inData[inIter.front] == outData[outLinearIdx])
+            {
+                gradInData[inIter.front] = gradOutData[outLinearIdx];
+            }
             
             inIter.popFront();
         }

@@ -482,50 +482,8 @@ class SumNode : OpNode
         assert(savedData.length == 1, "Sum needs saved input for shape");
         
         // d/dx sum(x, axis) = 1 (broadcast to original shape)
-        // We need to expand grad_output back to input shape
-        // For now, we'll use a simple approach: iterate and copy
-        
-        auto inputShape = savedData[0];  // Just need the shape
-        
-        // Zero gradient first
-        backend.zero(gradInputs[0]);
-        
-        // Broadcast grad_output to grad_input
-        // This is essentially the inverse of sum
-        auto gradInData = cast(float*)(cast(CPUBackend)backend).buffers[gradInputs[0].buffer.id].ptr;
-        auto gradOutData = cast(float*)(cast(CPUBackend)backend).buffers[gradOutput.buffer.id].ptr;
-        
-        // Iterate over input shape and copy from output
-        auto inIter = StrideIterator(gradInputs[0]);
-        size_t[] inIndices = new size_t[gradInputs[0].dims.length];
-        
-        while (!inIter.empty)
-        {
-            // Get current input indices
-            size_t temp = inIter.front - gradInputs[0].offset;
-            foreach_reverse (i; 0 .. gradInputs[0].dims.length)
-            {
-                inIndices[i] = temp / gradInputs[0].strides[i];
-                temp %= gradInputs[0].strides[i];
-            }
-            
-            // Calculate output index (skip the reduced axis)
-            size_t outLinearIdx = gradOutput.offset;
-            size_t outIdx = 0;
-            foreach (i; 0 .. gradInputs[0].dims.length)
-            {
-                if (i != axis)
-                {
-                    outLinearIdx += inIndices[i] * gradOutput.strides[outIdx];
-                    outIdx++;
-                }
-            }
-            
-            // Copy gradient (broadcast)
-            gradInData[inIter.front] = gradOutData[outLinearIdx];
-            
-            inIter.popFront();
-        }
+        // Broadcast grad_output back to input shape
+        backend.broadcast(gradInputs[0], gradOutput, axis);
     }
     
     override bool needsSavedInputs() { return true; }  // Need input shape
@@ -565,52 +523,7 @@ class MaxNode : OpNode
         
         // d/dx max(x, axis) = 1 where x == max, else 0
         // savedData = [input, output]
-        
-        auto inputView = savedData[0];
-        auto outputView = savedData[1];
-        
-        // Zero gradient first
-        backend.zero(gradInputs[0]);
-        
-        auto gradInData = cast(float*)(cast(CPUBackend)backend).buffers[gradInputs[0].buffer.id].ptr;
-        auto gradOutData = cast(float*)(cast(CPUBackend)backend).buffers[gradOutput.buffer.id].ptr;
-        auto inData = cast(float*)(cast(CPUBackend)backend).buffers[inputView.buffer.id].ptr;
-        auto outData = cast(float*)(cast(CPUBackend)backend).buffers[outputView.buffer.id].ptr;
-        
-        // Iterate over input and set gradient where input == max
-        auto inIter = StrideIterator(inputView);
-        size_t[] inIndices = new size_t[inputView.dims.length];
-        
-        while (!inIter.empty)
-        {
-            // Get current input indices
-            size_t temp = inIter.front - inputView.offset;
-            foreach_reverse (i; 0 .. inputView.dims.length)
-            {
-                inIndices[i] = temp / inputView.strides[i];
-                temp %= inputView.strides[i];
-            }
-            
-            // Calculate output index (skip the reduced axis)
-            size_t outLinearIdx = outputView.offset;
-            size_t outIdx = 0;
-            foreach (i; 0 .. inputView.dims.length)
-            {
-                if (i != axis)
-                {
-                    outLinearIdx += inIndices[i] * outputView.strides[outIdx];
-                    outIdx++;
-                }
-            }
-            
-            // Set gradient if this element is the max
-            if (inData[inIter.front] == outData[outLinearIdx])
-            {
-                gradInData[inIter.front] = gradOutData[outLinearIdx];
-            }
-            
-            inIter.popFront();
-        }
+        backend.maxBackward(gradInputs[0], gradOutput, savedData[0], savedData[1], axis);
     }
     
     override bool needsSavedInputs() { return true; }  // Need input for comparison
