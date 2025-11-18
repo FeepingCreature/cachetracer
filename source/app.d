@@ -76,8 +76,65 @@ void main()
     writeln();
     writeln("All tensor tests passed!");
     writeln();
+    
+    // Test stride handling with TypedBuilder
+    writeln("Testing stride handling (transpose + add)...");
+    writeln();
+    
+    import builder;
+    import backend;
+    
+    auto builder = TypedBuilder(new CPUBackend());
+    
+    // Create a 2x3 matrix
+    auto a = builder.allocate!(float, value!2, value!3)([2, 3]);
+    auto b = builder.allocate!(float, value!2, value!3)([2, 3]);
+    auto c = builder.allocate!(float, value!2, value!3)([2, 3]);
+    
+    // Fill with data: a = [[1, 2, 3], [4, 5, 6]]
+    builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+    builder.upload(b, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f]);
+    
+    writeln("Matrix a (2x3):");
+    writeln("  [[1, 2, 3],");
+    writeln("   [4, 5, 6]]");
+    writeln();
+    writeln("Matrix b (2x3):");
+    writeln("  [[10, 20, 30],");
+    writeln("   [40, 50, 60]]");
+    writeln();
+    
+    // Transpose using backend.permute
+    auto aT = builder.backend.permute(a.view, [1, 0]);
+    auto bT = builder.backend.permute(b.view, [1, 0]);
+    auto cT = builder.backend.permute(c.view, [1, 0]);
+    
+    writeln("After transpose, aT is 3x2 (non-contiguous!):");
+    writeln("  [[1, 4],");
+    writeln("   [2, 5],");
+    writeln("   [3, 6]]");
+    writeln();
+    writeln("Contiguous? ", aT.isContiguous() ? "yes" : "no");
+    writeln("Strides: ", aT.strides);
+    writeln();
+    
+    // Try to add transposed matrices
+    // This will FAIL because add() assumes contiguous layout
+    writeln("Attempting to add transposed matrices...");
+    try {
+        builder.backend.add(cT, aT, bT);
+        auto result = builder.download(c);
+        writeln("Result: ", result);
+        writeln();
+        writeln("Expected: [11, 22, 33, 44, 55, 66]");
+        writeln("(This will be wrong because add() doesn't handle strides!)");
+    } catch (Error e) {
+        writeln("Error: ", e.msg);
+    }
+    
+    writeln();
     writeln("Next steps:");
-    writeln("  1. Run 'dub test' to run unit tests");
+    writeln("  1. Fix binary operations to handle non-contiguous tensors");
     writeln("  2. Implement Stage 1.3: Index calculation & shader code generation");
     writeln("  3. Implement Stage 1.4: OpenGL buffer management");
     writeln("  4. Implement Stage 2: Forward operations");
