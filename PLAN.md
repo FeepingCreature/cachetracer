@@ -60,27 +60,28 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 ### 1.2 Tensor Type System
 **File**: `source/tensor.d`
 
-- [x] `struct Tensor(T, Shapes...)` - Owning tensor with compile-time shape checking
+- [x] `struct Tensor(T, Shapes...)` - Typed view over untyped buffer
   - `Shapes` is a tuple of `Value` types (from symbolic.d)
   - Example: `Tensor!(float, value!"batch", value!784, value!10)`
-  - CPU data storage (OpenGL buffer in Stage 1.4)
-  - Allocation/deallocation
+  - Reference to untyped `ubyte[]` buffer (no ownership)
   - Compile-time shape validation
+  - Type information for element access and interpretation
 
 - [x] Runtime shape information
   - `size_t[N] dims` - Actual runtime dimensions (for symbolic variables)
-  - `size_t[N] strides` - Stride array
-  - `size_t offset` - Offset for views
+  - `size_t[N] strides` - Stride array (in elements, not bytes)
+  - `size_t offset` - Offset into buffer (in elements)
   - Total size calculation
   - Contiguity checking
   - Linear indexing
-  - Element access
+  - Element access with type safety
 
-- [ ] `struct TensorView(T, Shapes...)` - Non-owning view (TODO)
-  - Same shape system as Tensor
-  - Buffer reference (no ownership)
-  - Stride/offset information for views
-  - CTFE index string generation for shader code
+- [x] Buffer management
+  - Tensors are always views - no ownership
+  - Backing buffer is untyped `ubyte[]`
+  - Multiple tensors can view same buffer with different types/shapes
+  - Enables future support for tensors of structs, custom types
+  - Separation of allocation from computation
 
 ### 1.3 Index Calculation & Shader Code Generation
 **File**: `source/indexing.d`
@@ -98,11 +99,19 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 ### 1.4 Buffer Management
 **File**: `source/buffer.d`
 
-- [ ] `class GLBuffer` - OpenGL SSBO wrapper
-  - Allocation (glBufferData)
-  - Upload/download
-  - Binding to shader storage points
+- [ ] `struct Buffer` - Untyped buffer wrapper
+  - CPU: `ubyte[]` allocation
+  - GPU: OpenGL SSBO handle (future)
+  - Allocation/deallocation
+  - Upload/download (CPU<->GPU)
   - Reference counting for safety
+  - Size tracking
+
+- [ ] Helper functions
+  - `allocBuffer(size_t bytes)` - Allocate untyped buffer
+  - `freeBuffer(ref Buffer)` - Free buffer
+  - `uploadBuffer(ref Buffer, ubyte[])` - Upload to GPU
+  - `downloadBuffer(ref Buffer)` - Download from GPU
 
 ### 1.5 Testing
 - [ ] Unit tests for shape calculations
@@ -388,24 +397,33 @@ tinygrad-d/
 
 ## Key Design Decisions
 
-### 1. In-Place Operations
+### 1. Separation of Allocation and Computation
 All operations split into:
-1. **Allocation**: Create output buffer
-2. **Computation**: Write to pre-allocated buffer
+1. **Buffer Allocation**: Create untyped `ubyte[]` buffer
+2. **Tensor Creation**: Create typed view over buffer
+3. **Computation**: Write to buffer through tensor view
 
 This enables gradient accumulation without extra allocations:
 ```d
-// Allocate once
-auto grad_w = Tensor!(float, 2)([784, 128]);
+// Allocate buffer once
+auto grad_buffer = allocBuffer(784 * 128 * float.sizeof);
+auto grad_w = Tensor!(float, value!784, value!128)(grad_buffer, [784, 128]);
 grad_w.zero_();
 
 // Accumulate from multiple backward passes
 foreach (batch; batches) {
     // ... forward pass ...
     backward(loss);
-    // grad_w now contains accumulated gradients
+    // grad_w now contains accumulated gradients in grad_buffer
 }
 ```
+
+**Benefits**:
+- Tensors are lightweight views (no ownership)
+- Same buffer can be viewed with different types/shapes
+- Easy to implement buffer pooling
+- Supports tensors of structs and custom types
+- Clear separation of memory management from computation
 
 ### 2. CTFE Shader Generation
 Generate shader code at compile time:
