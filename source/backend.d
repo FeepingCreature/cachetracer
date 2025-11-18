@@ -187,12 +187,23 @@ private struct StrideIterator
         return done;
     }
     
+    /**
+     * Get linear buffer index for current position.
+     */
     size_t front() const
     {
         size_t idx = offset;
         foreach (i, ci; currentIndices)
             idx += ci * strides[i];
         return idx;
+    }
+    
+    /**
+     * Get current multi-dimensional indices.
+     */
+    const(size_t)[] indices() const
+    {
+        return currentIndices;
     }
     
     void popFront()
@@ -548,25 +559,11 @@ class CPUBackend : Backend
         
         // Iterate over input and accumulate into output
         auto inIter = StrideIterator(input);
-        size_t[] inIndices = new size_t[input.dims.length];
         
         while (!inIter.empty)
         {
-            // Get current input indices from linear index
-            size_t linearIdx = inIter.front - input.offset;
-            size_t remaining = linearIdx;
-            
-            // Extract indices by working backwards through dimensions
-            foreach_reverse (i; 0 .. input.dims.length)
-            {
-                // For each dimension, divide by the product of all later dimensions
-                size_t dimProduct = 1;
-                foreach (j; i + 1 .. input.dims.length)
-                    dimProduct *= input.dims[j];
-                
-                inIndices[i] = remaining / dimProduct;
-                remaining %= dimProduct;
-            }
+            // Get current input indices directly from iterator
+            auto inIndices = inIter.indices();
             
             // Calculate output index (skip the reduced axis)
             size_t outLinearIdx = output.offset;
@@ -618,25 +615,11 @@ class CPUBackend : Backend
         
         // Iterate over input and take max
         auto inIter = StrideIterator(input);
-        size_t[] inIndices = new size_t[input.dims.length];
         
         while (!inIter.empty)
         {
-            // Get current input indices from linear index
-            size_t linearIdx = inIter.front - input.offset;
-            size_t remaining = linearIdx;
-            
-            // Extract indices by working backwards through dimensions
-            foreach_reverse (i; 0 .. input.dims.length)
-            {
-                // For each dimension, divide by the product of all later dimensions
-                size_t dimProduct = 1;
-                foreach (j; i + 1 .. input.dims.length)
-                    dimProduct *= input.dims[j];
-                
-                inIndices[i] = remaining / dimProduct;
-                remaining %= dimProduct;
-            }
+            // Get current input indices directly from iterator
+            auto inIndices = inIter.indices();
             
             // Calculate output index (skip the reduced axis)
             size_t outLinearIdx = output.offset;
@@ -681,25 +664,11 @@ class CPUBackend : Backend
         
         // Iterate over output and copy from input (broadcasting)
         auto outIter = StrideIterator(output);
-        size_t[] outIndices = new size_t[output.dims.length];
         
         while (!outIter.empty)
         {
-            // Get current output indices from linear index
-            size_t linearIdx = outIter.front - output.offset;
-            size_t remaining = linearIdx;
-            
-            // Extract indices by working backwards through dimensions
-            foreach_reverse (i; 0 .. output.dims.length)
-            {
-                // For each dimension, divide by the product of all later dimensions
-                size_t dimProduct = 1;
-                foreach (j; i + 1 .. output.dims.length)
-                    dimProduct *= output.dims[j];
-                
-                outIndices[i] = remaining / dimProduct;
-                remaining %= dimProduct;
-            }
+            // Get current output indices directly from iterator
+            auto outIndices = outIter.indices();
             
             // Calculate input index (skip the broadcast axis)
             size_t inLinearIdx = input.offset;
@@ -738,25 +707,11 @@ class CPUBackend : Backend
         
         // Iterate over input and set gradient where input == max
         auto inIter = StrideIterator(input);
-        size_t[] inIndices = new size_t[input.dims.length];
         
         while (!inIter.empty)
         {
-            // Get current input indices from linear index
-            size_t linearIdx = inIter.front - input.offset;
-            size_t remaining = linearIdx;
-            
-            // Extract indices by working backwards through dimensions
-            foreach_reverse (i; 0 .. input.dims.length)
-            {
-                // For each dimension, divide by the product of all later dimensions
-                size_t dimProduct = 1;
-                foreach (j; i + 1 .. input.dims.length)
-                    dimProduct *= input.dims[j];
-                
-                inIndices[i] = remaining / dimProduct;
-                remaining %= dimProduct;
-            }
+            // Get current input indices directly from iterator
+            auto inIndices = inIter.indices();
             
             // Calculate output index (skip the reduced axis)
             size_t outLinearIdx = output.offset;
