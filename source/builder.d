@@ -52,9 +52,11 @@ if (allSatisfy!(isValue, Shapes))
     /**
      * Get runtime dimensions.
      */
-    immutable(size_t)[] dims() const
+    size_t[Shapes.length] dims() const
     {
-        return view.dims;
+        size_t[Shapes.length] result;
+        static foreach (i, Shape; Shapes) result[i] = view.dims[i];
+        return result;
     }
     
     /**
@@ -157,75 +159,92 @@ struct TypedBuilder
         backend.copy(dst.view, src.view);
     }
     
-    // Unary operations (in-place write to output)
+    // Unary operations (pure - allocate and return new tensor)
     
-    void neg(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
-        TensorValue!(T, Shapes) input)
+    auto neg(T, Shapes...)(TensorValue!(T, Shapes) input)
     {
+        auto output = allocate!(T, Shapes)(input.dims);
         backend.neg(output.view, input.view);
+        return output;
     }
     
-    void exp(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
-        TensorValue!(T, Shapes) input)
+    auto exp(T, Shapes...)(TensorValue!(T, Shapes) input)
     {
+        auto output = allocate!(T, Shapes)(input.dims);
         backend.exp(output.view, input.view);
+        return output;
     }
     
-    void log(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
-        TensorValue!(T, Shapes) input)
+    auto log(T, Shapes...)(TensorValue!(T, Shapes) input)
     {
+        auto output = allocate!(T, Shapes)(input.dims);
         backend.log(output.view, input.view);
+        return output;
     }
     
-    void relu(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
-        TensorValue!(T, Shapes) input)
+    auto relu(T, Shapes...)(TensorValue!(T, Shapes) input)
     {
+        auto output = allocate!(T, Shapes)(input.dims);
         backend.relu(output.view, input.view);
+        return output;
     }
     
-    void sqrt(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
-        TensorValue!(T, Shapes) input)
+    auto sqrt(T, Shapes...)(TensorValue!(T, Shapes) input)
     {
+        auto output = allocate!(T, Shapes)(input.dims);
         backend.sqrt(output.view, input.view);
+        return output;
     }
     
-    // Binary operations (in-place write to output)
+    // Matrix multiplication (pure - allocate and return new tensor)
+    auto matmul(T, B, M, K, N)(
+        TensorValue!(T, B, M) a,
+        TensorValue!(T, K, N) b)
+    {
+        // Infer output shape: (B, M) @ (K, N) -> (B, N)
+        // Note: This is simplified - real matmul needs proper shape inference
+        static assert(is(M == K), "Inner dimensions must match for matmul");
+        auto output = allocate!(T, B, N)([a.dims[0], b.dims[1]]);
+        backend.matmul(output.view, a.view, b.view);
+        return output;
+    }
     
-    void add(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
+    // Binary operations (pure - allocate and return new tensor)
+    
+    auto add(T, Shapes...)(
         TensorValue!(T, Shapes) a,
         TensorValue!(T, Shapes) b)
     {
+        auto output = allocate!(T, Shapes)(a.dims);
         backend.add(output.view, a.view, b.view);
+        return output;
     }
     
-    void mul(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
+    auto mul(T, Shapes...)(
         TensorValue!(T, Shapes) a,
         TensorValue!(T, Shapes) b)
     {
+        auto output = allocate!(T, Shapes)(a.dims);
         backend.mul(output.view, a.view, b.view);
+        return output;
     }
     
-    void sub(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
+    auto sub(T, Shapes...)(
         TensorValue!(T, Shapes) a,
         TensorValue!(T, Shapes) b)
     {
+        auto output = allocate!(T, Shapes)(a.dims);
         backend.sub(output.view, a.view, b.view);
+        return output;
     }
     
-    void div(T, Shapes...)(
-        TensorValue!(T, Shapes) output,
+    auto div(T, Shapes...)(
         TensorValue!(T, Shapes) a,
         TensorValue!(T, Shapes) b)
     {
+        auto output = allocate!(T, Shapes)(a.dims);
         backend.div(output.view, a.view, b.view);
+        return output;
     }
     
     // Upload/download for CPU access
@@ -259,25 +278,25 @@ unittest
     auto builder = TypedBuilder(new CPUBackend());
     auto a = builder.allocate!(float, value!5)([5]);
     auto b = builder.allocate!(float, value!5)([5]);
-    auto c = builder.allocate!(float, value!5)([5]);
     
     // Upload data
     builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     builder.upload(b, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
     
-    // Add
-    builder.add(c, a, b);
+    // Add (pure API - returns new tensor)
+    auto c = builder.add(a, b);
     auto result = builder.download(c);
     assert(result == [11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
     
-    // Multiply
-    builder.mul(c, a, b);
-    result = builder.download(c);
+    // Multiply (pure API - returns new tensor)
+    auto d = builder.mul(a, b);
+    result = builder.download(d);
     assert(result == [10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
     
     builder.free(a);
     builder.free(b);
     builder.free(c);
+    builder.free(d);
 }
 
 @("TypedBuilder symbolic dimensions")
@@ -296,18 +315,14 @@ unittest
     auto builder = TypedBuilder(new CPUBackend());
     
     // These should compile
-    static assert(__traits(compiles, {
-        auto a = builder.allocate!(float, value!10)([10]);
-        auto b = builder.allocate!(float, value!10)([10]);
-        auto c = builder.allocate!(float, value!10)([10]);
-        builder.add(c, a, b);
-    }));
+    auto a = builder.allocate!(float, value!10)([10]);
+    auto b = builder.allocate!(float, value!10)([10]);
+    auto c = builder.add(a, b);
     
     // These should fail at compile time (shape mismatch)
     static assert(!__traits(compiles, {
         auto a = builder.allocate!(float, value!10)([10]);
         auto b = builder.allocate!(float, value!20)([20]);
-        auto c = builder.allocate!(float, value!10)([10]);
-        builder.add(c, a, b);  // ERROR: shapes don't match
+        auto c = builder.add(a, b);  // ERROR: shapes don't match
     }));
 }
