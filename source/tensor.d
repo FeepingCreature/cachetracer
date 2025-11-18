@@ -235,88 +235,89 @@ auto tensor(T, Shapes...)(size_t[Shapes.length] dims...)
     return Tensor!(T, Shapes)(dims);
 }
 
-// Unit tests
+@("Tensor constant dimensions")
 unittest
 {
-    import std.stdio;
-    
-    // Test constant dimensions
-    {
-        auto t = Tensor!(float, value!3, value!4).allocate([3, 4]);
-        assert(t.rank == 2);
-        assert(t.dims == [3, 4]);
-        assert(t.totalSize() == 12);
-        assert(t.strides == [4, 1]);
-        assert(t.isContiguous());
-    }
-    
-    // Test symbolic dimensions
-    {
-        auto t = Tensor!(float, value!"batch", value!784).allocate([32, 784]);
-        assert(t.rank == 2);
-        assert(t.dims == [32, 784]);
-        assert(t.totalSize() == 32 * 784);
-        assert(t.strides == [784, 1]);
-    }
-    
-    // Test mixed dimensions
-    {
-        auto t = Tensor!(float, value!"batch", value!28, value!28).allocate([16, 28, 28]);
-        assert(t.rank == 3);
-        assert(t.dims == [16, 28, 28]);
-        assert(t.totalSize() == 16 * 28 * 28);
-        assert(t.strides == [784, 28, 1]);
-    }
-    
-    // Test element access
-    {
-        auto t = Tensor!(float, value!2, value!3).allocate([2, 3]);
-        t[0, 0] = 1.0f;
-        t[0, 1] = 2.0f;
-        t[1, 2] = 3.0f;
-        assert(t[0, 0] == 1.0f);
-        assert(t[0, 1] == 2.0f);
-        assert(t[1, 2] == 3.0f);
-    }
-    
-    // Test linear indexing
-    {
-        auto t = Tensor!(float, value!2, value!3).allocate([2, 3]);
-        assert(t.linearIndex(0, 0) == 0);
-        assert(t.linearIndex(0, 1) == 1);
-        assert(t.linearIndex(0, 2) == 2);
-        assert(t.linearIndex(1, 0) == 3);
-        assert(t.linearIndex(1, 1) == 4);
-        assert(t.linearIndex(1, 2) == 5);
-    }
-    
-    // Test multiple views on same buffer
-    {
-        auto buf = new ubyte[12 * float.sizeof];
-        auto t1 = Tensor!(float, value!3, value!4)(buf, [3, 4]);
-        auto t2 = Tensor!(float, value!12)(buf, [12]);  // 1D view of same data
-        
-        t1[0, 0] = 1.0f;
-        t1[1, 2] = 2.0f;
-        
-        assert(t2[0] == 1.0f);  // Same element
-        assert(t2[6] == 2.0f);  // 1*4 + 2 = 6
-    }
-    
-    // Test buffer size validation
-    {
-        auto smallBuf = new ubyte[10];  // Too small
-        bool caught = false;
-        try {
-            auto t = Tensor!(float, value!3, value!4)(smallBuf, [3, 4]);
-        } catch (Error e) {
-            caught = true;
-        }
-        assert(caught, "Should have caught buffer size error");
-    }
+    auto t = Tensor!(float, value!3, value!4).allocate([3, 4]);
+    assert(t.rank == 2);
+    assert(t.dims == [3, 4]);
+    assert(t.totalSize() == 12);
+    assert(t.strides == [4, 1]);
+    assert(t.isContiguous());
 }
 
-// Compile-time shape checking tests
+@("Tensor symbolic dimensions")
+unittest
+{
+    auto t = Tensor!(float, value!"batch", value!784).allocate([32, 784]);
+    assert(t.rank == 2);
+    assert(t.dims == [32, 784]);
+    assert(t.totalSize() == 32 * 784);
+    assert(t.strides == [784, 1]);
+}
+
+@("Tensor mixed dimensions")
+unittest
+{
+    auto t = Tensor!(float, value!"batch", value!28, value!28).allocate([16, 28, 28]);
+    assert(t.rank == 3);
+    assert(t.dims == [16, 28, 28]);
+    assert(t.totalSize() == 16 * 28 * 28);
+    assert(t.strides == [784, 28, 1]);
+}
+
+@("Tensor element access")
+unittest
+{
+    auto t = Tensor!(float, value!2, value!3).allocate([2, 3]);
+    t[0, 0] = 1.0f;
+    t[0, 1] = 2.0f;
+    t[1, 2] = 3.0f;
+    assert(t[0, 0] == 1.0f);
+    assert(t[0, 1] == 2.0f);
+    assert(t[1, 2] == 3.0f);
+}
+
+@("Tensor linear indexing")
+unittest
+{
+    auto t = Tensor!(float, value!2, value!3).allocate([2, 3]);
+    assert(t.linearIndex(0, 0) == 0);
+    assert(t.linearIndex(0, 1) == 1);
+    assert(t.linearIndex(0, 2) == 2);
+    assert(t.linearIndex(1, 0) == 3);
+    assert(t.linearIndex(1, 1) == 4);
+    assert(t.linearIndex(1, 2) == 5);
+}
+
+@("Tensor multiple views on same buffer")
+unittest
+{
+    auto buf = new ubyte[12 * float.sizeof];
+    auto t1 = Tensor!(float, value!3, value!4)(buf, [3, 4]);
+    auto t2 = Tensor!(float, value!12)(buf, [12]);  // 1D view of same data
+    
+    t1[0, 0] = 1.0f;
+    t1[1, 2] = 2.0f;
+    
+    assert(t2[0] == 1.0f);  // Same element
+    assert(t2[6] == 2.0f);  // 1*4 + 2 = 6
+}
+
+@("Tensor buffer size validation")
+unittest
+{
+    auto smallBuf = new ubyte[10];  // Too small
+    bool caught = false;
+    try {
+        auto t = Tensor!(float, value!3, value!4)(smallBuf, [3, 4]);
+    } catch (Error e) {
+        caught = true;
+    }
+    assert(caught, "Should have caught buffer size error");
+}
+
+@("Tensor compile-time shape checking")
 unittest
 {
     // These should compile

@@ -243,54 +243,54 @@ struct TypedBuilder
     }
 }
 
-// Unit tests
+@("TypedBuilder allocation")
 unittest
 {
     auto builder = TypedBuilder(new CPUBackend());
-    
-    // Test allocation
-    {
-        auto a = builder.allocate!(float, value!10)([10]);
-        assert(a.dims == [10]);
-        assert(a.strides == [1]);
-        builder.free(a);
-    }
-    
-    // Test operations
-    {
-        auto a = builder.allocate!(float, value!5)([5]);
-        auto b = builder.allocate!(float, value!5)([5]);
-        auto c = builder.allocate!(float, value!5)([5]);
-        
-        // Upload data
-        builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        builder.upload(b, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
-        
-        // Add
-        builder.add(c, a, b);
-        auto result = builder.download(c);
-        assert(result == [11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
-        
-        // Multiply
-        builder.mul(c, a, b);
-        result = builder.download(c);
-        assert(result == [10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
-        
-        builder.free(a);
-        builder.free(b);
-        builder.free(c);
-    }
-    
-    // Test symbolic dimensions
-    {
-        auto a = builder.allocate!(float, value!"batch", value!10)([32, 10]);
-        assert(a.dims == [32, 10]);
-        assert(a.strides == [10, 1]);
-        builder.free(a);
-    }
+    auto a = builder.allocate!(float, value!10)([10]);
+    assert(a.dims == [10]);
+    assert(a.strides == [1]);
+    builder.free(a);
 }
 
-// Compile-time type checking tests
+@("TypedBuilder operations")
+unittest
+{
+    auto builder = TypedBuilder(new CPUBackend());
+    auto a = builder.allocate!(float, value!5)([5]);
+    auto b = builder.allocate!(float, value!5)([5]);
+    auto c = builder.allocate!(float, value!5)([5]);
+    
+    // Upload data
+    builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+    builder.upload(b, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+    
+    // Add
+    builder.add(c, a, b);
+    auto result = builder.download(c);
+    assert(result == [11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
+    
+    // Multiply
+    builder.mul(c, a, b);
+    result = builder.download(c);
+    assert(result == [10.0f, 40.0f, 90.0f, 160.0f, 250.0f]);
+    
+    builder.free(a);
+    builder.free(b);
+    builder.free(c);
+}
+
+@("TypedBuilder symbolic dimensions")
+unittest
+{
+    auto builder = TypedBuilder(new CPUBackend());
+    auto a = builder.allocate!(float, value!"batch", value!10)([32, 10]);
+    assert(a.dims == [32, 10]);
+    assert(a.strides == [10, 1]);
+    builder.free(a);
+}
+
+@("TypedBuilder compile-time type checking")
 unittest
 {
     auto builder = TypedBuilder(new CPUBackend());

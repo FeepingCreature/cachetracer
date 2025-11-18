@@ -215,7 +215,7 @@ struct Value(long coeff, string[] vars = [])
     }
 }
 
-// Unit tests
+@("Value basic types")
 unittest
 {
     // Test basic constant
@@ -232,23 +232,37 @@ unittest
     
     // Test mixed
     static assert(is(typeof(value!(4, "foo", 2, "bar")) == Value!(8, ["bar", "foo"])));
-    
-    // Test multiplication
+}
+
+@("Value multiplication")
+unittest
+{
     static assert(is(typeof(value!(2, "n") * value!(3, "m")) == Value!(6, ["m", "n"])));
     static assert(is(typeof(value!4 * value!"batch") == Value!(4, ["batch"])));
-    
-    // Test division with cancellation
+}
+
+@("Value division with cancellation")
+unittest
+{
     static assert(is(typeof(value!(6, "n") / value!2) == Value!(3, ["n"])));
     static assert(is(typeof(value!(4, "n") / value!"n") == Value!(4, cast(string[])[])));
     static assert(is(typeof(value!(12, "m", "n") / value!(3, "n")) == Value!(4, ["m"])));
-    
+}
+
+@("Value addition and subtraction")
+unittest
+{
     // Test addition (same type)
     static assert(is(typeof(value!(2, "n") + value!(3, "n")) == Value!(5, ["n"])));
     static assert(is(typeof(value!4 + value!3) == Value!(7, cast(string[])[])));
     
     // Test subtraction (same type)
     static assert(is(typeof(value!(5, "n") - value!(2, "n")) == Value!(3, ["n"])));
-    
+}
+
+@("Value equality and helper functions")
+unittest
+{
     // Test equality
     static assert(value!(4, "n") == value!(4, "n"));
     static assert(value!(2, "n") != value!(3, "n"));
@@ -260,11 +274,9 @@ unittest
     static assert(!value!(6, "m", "n").hasVariable("k"));
 }
 
-// Compile-time error tests
+@("Value compile-time error tests")
 unittest
 {
-    // These should fail at compile time:
-    
     // Cannot divide by non-factor
     static assert(!__traits(compiles, { auto x = value!"n" / value!"m"; }));
     

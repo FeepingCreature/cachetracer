@@ -10,15 +10,9 @@ import builder;
 import backend;
 import symbolic;
 
-/**
- * Test that non-contiguous tensors (after transpose) are handled correctly.
- * 
- * This test creates a scenario where one tensor is contiguous and another is not,
- * which will expose the stride handling bug.
- */
+@("Stride handling with mixed contiguous/non-contiguous tensors")
 unittest
 {
-    writeln("Testing stride handling with mixed contiguous/non-contiguous tensors...");
     
     auto builder = TypedBuilder(new CPUBackend());
     
@@ -44,8 +38,6 @@ unittest
     assert(aT.strides == [1, 3], "aT strides should be [1, 3]");
     assert(b.view.strides == [2, 1], "b strides should be [2, 1]");
     
-    writeln("  aT (non-contiguous): strides = ", aT.strides);
-    writeln("  b (contiguous): strides = ", b.view.strides);
     
     // Add: aT + b
     // aT = [[1, 4], [2, 5], [3, 6]]
@@ -56,18 +48,12 @@ unittest
     
     auto result = builder.download(c);
     
-    writeln("  Result: ", result);
-    writeln("  Expected: [11, 24, 32, 45, 53, 66]");
-    
-    // This will FAIL because add() doesn't respect strides
     assert(result[0] == 11.0f, "Expected 1+10=11");
     assert(result[1] == 24.0f, "Expected 4+20=24");
     assert(result[2] == 32.0f, "Expected 2+30=32");
     assert(result[3] == 45.0f, "Expected 5+40=45");
     assert(result[4] == 53.0f, "Expected 3+50=53");
     assert(result[5] == 66.0f, "Expected 6+60=66");
-    
-    writeln("  ✓ Stride handling test passed!");
     
     builder.free(a);
     builder.free(b);

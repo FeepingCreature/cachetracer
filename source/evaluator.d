@@ -271,152 +271,142 @@ class Evaluator
     }
 }
 
-// Unit tests
+@("Evaluator forward pass (a + b)")
 unittest
 {
-    import std.stdio;
     import dshould;
-    
-    writeln("Testing Evaluator...");
     
     auto backend = new CPUBackend();
     
-    // Test simple forward pass: a + b
-    {
-        writeln("  Testing forward pass (a + b)...");
-        
-        // Create parameter nodes
-        auto aBuffer = backend.allocate(5 * float.sizeof);
-        auto aGradBuffer = backend.allocate(5 * float.sizeof);
-        auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto aGradView = TensorView(aGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        backend.zero(aGradView);
-        auto a = new ParameterNode(aView, aGradView);
-        
-        auto bBuffer = backend.allocate(5 * float.sizeof);
-        auto bGradBuffer = backend.allocate(5 * float.sizeof);
-        auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto bGradView = TensorView(bGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
-        backend.zero(bGradView);
-        auto b = new ParameterNode(bView, bGradView);
-        
-        // Create add node
-        auto add = new AddNode();
-        add.inputs = [a, b];
-        
-        // Evaluate
-        auto evaluator = new Evaluator(backend, add);
-        auto result = evaluator.materialize();
-        
-        auto resultData = cast(float[])backend.download(result.buffer, 5 * float.sizeof);
-        resultData.should.equal([11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
-        
-        writeln("    ✓ Forward pass works!");
-    }
+    // Create parameter nodes
+    auto aBuffer = backend.allocate(5 * float.sizeof);
+    auto aGradBuffer = backend.allocate(5 * float.sizeof);
+    auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    auto aGradView = TensorView(aGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+    backend.zero(aGradView);
+    auto a = new ParameterNode(aView, aGradView);
     
-    // Test backward pass: gradient of (a + b)
-    {
-        writeln("  Testing backward pass (a + b)...");
-        
-        // Create parameter nodes
-        auto aBuffer = backend.allocate(5 * float.sizeof);
-        auto aGradBuffer = backend.allocate(5 * float.sizeof);
-        auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto aGradView = TensorView(aGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
-        backend.zero(aGradView);
-        auto a = new ParameterNode(aView, aGradView);
-        
-        auto bBuffer = backend.allocate(5 * float.sizeof);
-        auto bGradBuffer = backend.allocate(5 * float.sizeof);
-        auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        auto bGradView = TensorView(bGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
-        backend.zero(bGradView);
-        auto b = new ParameterNode(bView, bGradView);
-        
-        // Create add node
-        auto add = new AddNode();
-        add.inputs = [a, b];
-        
-        // Forward + backward
-        auto evaluator = new Evaluator(backend, add);
-        evaluator.materialize();
-        evaluator.backward();
-        
-        // Check gradients (should be 1.0 for both inputs)
-        auto aGrad = cast(float[])backend.download(aGradBuffer, 5 * float.sizeof);
-        auto bGrad = cast(float[])backend.download(bGradBuffer, 5 * float.sizeof);
-        
-        aGrad.should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
-        bGrad.should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
-        
-        writeln("    ✓ Backward pass works!");
-    }
+    auto bBuffer = backend.allocate(5 * float.sizeof);
+    auto bGradBuffer = backend.allocate(5 * float.sizeof);
+    auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    auto bGradView = TensorView(bGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+    backend.zero(bGradView);
+    auto b = new ParameterNode(bView, bGradView);
     
-    // Test chain: (a * b) + c
-    {
-        writeln("  Testing chain: (a * b) + c...");
-        
-        // Create parameters
-        auto aBuffer = backend.allocate(3 * float.sizeof);
-        auto aGradBuffer = backend.allocate(3 * float.sizeof);
-        auto aView = TensorView(aBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-        auto aGradView = TensorView(aGradBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(aBuffer, [2.0f, 3.0f, 4.0f]);
-        backend.zero(aGradView);
-        auto a = new ParameterNode(aView, aGradView);
-        
-        auto bBuffer = backend.allocate(3 * float.sizeof);
-        auto bGradBuffer = backend.allocate(3 * float.sizeof);
-        auto bView = TensorView(bBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-        auto bGradView = TensorView(bGradBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(bBuffer, [5.0f, 6.0f, 7.0f]);
-        backend.zero(bGradView);
-        auto b = new ParameterNode(bView, bGradView);
-        
-        auto cBuffer = backend.allocate(3 * float.sizeof);
-        auto cGradBuffer = backend.allocate(3 * float.sizeof);
-        auto cView = TensorView(cBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-        auto cGradView = TensorView(cGradBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(cBuffer, [1.0f, 1.0f, 1.0f]);
-        backend.zero(cGradView);
-        auto c = new ParameterNode(cView, cGradView);
-        
-        // Build graph: (a * b) + c
-        auto mul = new MulNode();
-        mul.inputs = [a, b];
-        
-        auto add = new AddNode();
-        add.inputs = [mul, c];
-        
-        // Forward
-        auto evaluator = new Evaluator(backend, add);
-        auto result = evaluator.materialize();
-        
-        auto resultData = cast(float[])backend.download(result.buffer, 3 * float.sizeof);
-        // (2*5)+1=11, (3*6)+1=19, (4*7)+1=29
-        resultData.should.equal([11.0f, 19.0f, 29.0f]);
-        
-        // Backward
-        evaluator.backward();
-        
-        // Check gradients
-        // d/da = b = [5, 6, 7]
-        // d/db = a = [2, 3, 4]
-        // d/dc = 1 = [1, 1, 1]
-        auto aGrad = cast(float[])backend.download(aGradBuffer, 3 * float.sizeof);
-        auto bGrad = cast(float[])backend.download(bGradBuffer, 3 * float.sizeof);
-        auto cGrad = cast(float[])backend.download(cGradBuffer, 3 * float.sizeof);
-        
-        aGrad.should.equal([5.0f, 6.0f, 7.0f]);
-        bGrad.should.equal([2.0f, 3.0f, 4.0f]);
-        cGrad.should.equal([1.0f, 1.0f, 1.0f]);
-        
-        writeln("    ✓ Chain backward works!");
-    }
+    // Create add node
+    auto add = new AddNode();
+    add.inputs = [a, b];
     
-    writeln("  ✓ All Evaluator tests passed!");
+    // Evaluate
+    auto evaluator = new Evaluator(backend, add);
+    auto result = evaluator.materialize();
+    
+    auto resultData = cast(float[])backend.download(result.buffer, 5 * float.sizeof);
+    resultData.should.equal([11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
+}
+
+@("Evaluator backward pass (a + b)")
+unittest
+{
+    import dshould;
+    
+    auto backend = new CPUBackend();
+    
+    // Create parameter nodes
+    auto aBuffer = backend.allocate(5 * float.sizeof);
+    auto aGradBuffer = backend.allocate(5 * float.sizeof);
+    auto aView = TensorView(aBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    auto aGradView = TensorView(aGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+    backend.zero(aGradView);
+    auto a = new ParameterNode(aView, aGradView);
+    
+    auto bBuffer = backend.allocate(5 * float.sizeof);
+    auto bGradBuffer = backend.allocate(5 * float.sizeof);
+    auto bView = TensorView(bBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    auto bGradView = TensorView(bGradBuffer, [5UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
+    backend.zero(bGradView);
+    auto b = new ParameterNode(bView, bGradView);
+    
+    // Create add node
+    auto add = new AddNode();
+    add.inputs = [a, b];
+    
+    // Forward + backward
+    auto evaluator = new Evaluator(backend, add);
+    evaluator.materialize();
+    evaluator.backward();
+    
+    // Check gradients (should be 1.0 for both inputs)
+    auto aGrad = cast(float[])backend.download(aGradBuffer, 5 * float.sizeof);
+    auto bGrad = cast(float[])backend.download(bGradBuffer, 5 * float.sizeof);
+    
+    aGrad.should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+    bGrad.should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+}
+
+@("Evaluator chain: (a * b) + c")
+unittest
+{
+    import dshould;
+    
+    auto backend = new CPUBackend();
+    
+    // Create parameters
+    auto aBuffer = backend.allocate(3 * float.sizeof);
+    auto aGradBuffer = backend.allocate(3 * float.sizeof);
+    auto aView = TensorView(aBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+    auto aGradView = TensorView(aGradBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(aBuffer, [2.0f, 3.0f, 4.0f]);
+    backend.zero(aGradView);
+    auto a = new ParameterNode(aView, aGradView);
+    
+    auto bBuffer = backend.allocate(3 * float.sizeof);
+    auto bGradBuffer = backend.allocate(3 * float.sizeof);
+    auto bView = TensorView(bBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+    auto bGradView = TensorView(bGradBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(bBuffer, [5.0f, 6.0f, 7.0f]);
+    backend.zero(bGradView);
+    auto b = new ParameterNode(bView, bGradView);
+    
+    auto cBuffer = backend.allocate(3 * float.sizeof);
+    auto cGradBuffer = backend.allocate(3 * float.sizeof);
+    auto cView = TensorView(cBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+    auto cGradView = TensorView(cGradBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+    backend.uploadFloats(cBuffer, [1.0f, 1.0f, 1.0f]);
+    backend.zero(cGradView);
+    auto c = new ParameterNode(cView, cGradView);
+    
+    // Build graph: (a * b) + c
+    auto mul = new MulNode();
+    mul.inputs = [a, b];
+    
+    auto add = new AddNode();
+    add.inputs = [mul, c];
+    
+    // Forward
+    auto evaluator = new Evaluator(backend, add);
+    auto result = evaluator.materialize();
+    
+    auto resultData = cast(float[])backend.download(result.buffer, 3 * float.sizeof);
+    // (2*5)+1=11, (3*6)+1=19, (4*7)+1=29
+    resultData.should.equal([11.0f, 19.0f, 29.0f]);
+    
+    // Backward
+    evaluator.backward();
+    
+    // Check gradients
+    // d/da = b = [5, 6, 7]
+    // d/db = a = [2, 3, 4]
+    // d/dc = 1 = [1, 1, 1]
+    auto aGrad = cast(float[])backend.download(aGradBuffer, 3 * float.sizeof);
+    auto bGrad = cast(float[])backend.download(bGradBuffer, 3 * float.sizeof);
+    auto cGrad = cast(float[])backend.download(cGradBuffer, 3 * float.sizeof);
+    
+    aGrad.should.equal([5.0f, 6.0f, 7.0f]);
+    bGrad.should.equal([2.0f, 3.0f, 4.0f]);
+    cGrad.should.equal([1.0f, 1.0f, 1.0f]);
 }
