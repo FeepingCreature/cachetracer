@@ -12,33 +12,10 @@ import std.meta;
 
 enum isValue(alias v) = is(typeof(v) == Value);
 
-struct TypedParameter(T, Shapes...)
-if (allSatisfy!(isValue, Shapes))
-{
-    import std.format : format;
-
-    alias ElementType = T;
-    alias ShapeTypes = AliasSeq!Shapes;
-    enum size_t rank = Shapes.length;
-    static enum string ToString(alias a) = a.toString;
-    enum string shape = format!"<%-(%s, %)>"([staticMap!(ToString, ShapeTypes)]);
-
-    ParameterNode node;
-
-    size_t[Shapes.length] dims() const
-    {
-        size_t[Shapes.length] result;
-        static foreach (i, Shape; Shapes) result[i] = node.data.dims[i];
-        return result;
-    }
-}
-
 struct TypedNode(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
-    alias ElementType = T;
     alias ShapeTypes = AliasSeq!Shapes;
-    enum size_t rank = Shapes.length;
     
     OpNode node;
     size_t[Shapes.length] runtimeDims;  // Store dims for shape inference
@@ -46,6 +23,35 @@ if (allSatisfy!(isValue, Shapes))
     size_t[Shapes.length] dims() const
     {
         return runtimeDims;
+    }
+}
+
+struct TypedParameter(T, Shapes...)
+if (allSatisfy!(isValue, Shapes))
+{
+    import std.format : format;
+
+    alias ShapeTypes = AliasSeq!Shapes;
+    static enum string ToString(alias a) = a.toString;
+    enum string shape = format!"<%-(%s, %)>"([staticMap!(ToString, ShapeTypes)]);
+
+    ParameterNode node;
+    
+    // TypedParameter is a superset of TypedNode - it can be used anywhere a TypedNode is expected
+    TypedNode!(T, Shapes) asNode()
+    {
+        size_t[Shapes.length] dims;
+        static foreach (i, Shape; Shapes) dims[i] = node.data.dims[i];
+        return TypedNode!(T, Shapes)(node, dims);
+    }
+    
+    alias asNode this;  // Implicit conversion to TypedNode
+
+    size_t[Shapes.length] dims() const
+    {
+        size_t[Shapes.length] result;
+        static foreach (i, Shape; Shapes) result[i] = node.data.dims[i];
+        return result;
     }
 }
 
@@ -131,33 +137,6 @@ struct TypedBuilder
     // Binary operations - build graph nodes
     
     auto add(T, Shapes...)(
-        TypedParameter!(T, Shapes) a,
-        TypedParameter!(T, Shapes) b)
-    {
-        auto node = new AddNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto add(T, Shapes...)(
-        TypedNode!(T, Shapes) a,
-        TypedParameter!(T, Shapes) b)
-    {
-        auto node = new AddNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto add(T, Shapes...)(
-        TypedParameter!(T, Shapes) a,
-        TypedNode!(T, Shapes) b)
-    {
-        auto node = new AddNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto add(T, Shapes...)(
         TypedNode!(T, Shapes) a,
         TypedNode!(T, Shapes) b)
     {
@@ -167,46 +146,10 @@ struct TypedBuilder
     }
     
     auto mul(T, Shapes...)(
-        TypedParameter!(T, Shapes) a,
-        TypedParameter!(T, Shapes) b)
-    {
-        auto node = new MulNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto mul(T, Shapes...)(
         TypedNode!(T, Shapes) a,
         TypedNode!(T, Shapes) b)
     {
         auto node = new MulNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto mul(T, Shapes...)(
-        TypedNode!(T, Shapes) a,
-        TypedParameter!(T, Shapes) b)
-    {
-        auto node = new MulNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto mul(T, Shapes...)(
-        TypedParameter!(T, Shapes) a,
-        TypedNode!(T, Shapes) b)
-    {
-        auto node = new MulNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, Shapes)(node, a.dims);
-    }
-    
-    auto sub(T, Shapes...)(
-        TypedNode!(T, Shapes) a,
-        TypedParameter!(T, Shapes) b)
-    {
-        auto node = new SubNode();
         node.inputs = [a.node, b.node];
         return TypedNode!(T, Shapes)(node, a.dims);
     }
@@ -239,17 +182,8 @@ struct TypedBuilder
     // Matrix multiplication - build graph node
     // For now, simplified to 2D only
     auto matmul(T, Value M, Value K, Value N)(
-        TypedParameter!(T, M, K) a,
-        TypedParameter!(T, K, N) b)
-    {
-        auto node = new MatMulNode();
-        node.inputs = [a.node, b.node];
-        return TypedNode!(T, M, N)(node, [a.dims[0], b.dims[1]]);
-    }
-    
-    auto matmul(T, Value M, Value K, Value N)(
         TypedNode!(T, M, K) a,
-        TypedParameter!(T, K, N) b)
+        TypedNode!(T, K, N) b)
     {
         auto node = new MatMulNode();
         node.inputs = [a.node, b.node];
