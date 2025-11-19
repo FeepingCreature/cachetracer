@@ -315,227 +315,109 @@ class CPUBackend : Backend
         }
     }
     
-    // Unary operations - simple CPU implementations
-    void neg(TensorView output, TensorView input)
+    /**
+     * Helper for unary element-wise operations.
+     */
+    private static void unaryOp(alias op)(CPUBackend backend, TensorView output, TensorView input)
     {
         assert(output.elementSize == float.sizeof);
         assert(output.totalSize() == input.totalSize());
         
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto inData = cast(float*)buffers[input.buffer.id].ptr;
+        auto outData = cast(float*)backend.buffers[output.buffer.id].ptr;
+        auto inData = cast(float*)backend.buffers[input.buffer.id].ptr;
         
         auto outIter = StrideIterator(output);
         auto inIter = StrideIterator(input);
         
         while (!outIter.empty)
         {
-            outData[outIter.front] = -inData[inIter.front];
+            outData[outIter.front] = op(inData[inIter.front]);
             outIter.popFront();
             inIter.popFront();
         }
+    }
+    
+    // Unary operations - simple CPU implementations
+    void neg(TensorView output, TensorView input)
+    {
+        unaryOp!(a => -a)(this, output, input);
     }
     
     void exp(TensorView output, TensorView input)
     {
         import std.math : exp;
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == input.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto inData = cast(float*)buffers[input.buffer.id].ptr;
-        
-        auto outIter = StrideIterator(output);
-        auto inIter = StrideIterator(input);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = exp(inData[inIter.front]);
-            outIter.popFront();
-            inIter.popFront();
-        }
+        unaryOp!(a => exp(a))(this, output, input);
     }
     
     void log(TensorView output, TensorView input)
     {
         import std.math : log;
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == input.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto inData = cast(float*)buffers[input.buffer.id].ptr;
-        
-        auto outIter = StrideIterator(output);
-        auto inIter = StrideIterator(input);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = log(inData[inIter.front]);
-            outIter.popFront();
-            inIter.popFront();
-        }
+        unaryOp!(a => log(a))(this, output, input);
     }
     
     void relu(TensorView output, TensorView input)
     {
         import std.algorithm : max;
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == input.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto inData = cast(float*)buffers[input.buffer.id].ptr;
-        
-        auto outIter = StrideIterator(output);
-        auto inIter = StrideIterator(input);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = max(0.0f, inData[inIter.front]);
-            outIter.popFront();
-            inIter.popFront();
-        }
+        unaryOp!(a => max(0.0f, a))(this, output, input);
     }
     
     void sqrt(TensorView output, TensorView input)
     {
         import std.math : sqrt;
+        unaryOp!(a => sqrt(a))(this, output, input);
+    }
+    
+    /**
+     * Helper for binary element-wise operations.
+     */
+    private static void binaryOp(alias op)(CPUBackend backend, TensorView output, TensorView a, TensorView b)
+    {
         assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == input.totalSize());
+        assert(output.totalSize() == a.totalSize());
+        assert(output.totalSize() == b.totalSize());
         
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto inData = cast(float*)buffers[input.buffer.id].ptr;
+        auto outData = cast(float*)backend.buffers[output.buffer.id].ptr;
+        auto aData = cast(float*)backend.buffers[a.buffer.id].ptr;
+        auto bData = cast(float*)backend.buffers[b.buffer.id].ptr;
         
+        // Use stride iterators to handle non-contiguous tensors
         auto outIter = StrideIterator(output);
-        auto inIter = StrideIterator(input);
+        auto aIter = StrideIterator(a);
+        auto bIter = StrideIterator(b);
         
         while (!outIter.empty)
         {
-            outData[outIter.front] = sqrt(inData[inIter.front]);
+            outData[outIter.front] = op(aData[aIter.front], bData[bIter.front]);
             outIter.popFront();
-            inIter.popFront();
+            aIter.popFront();
+            bIter.popFront();
         }
     }
     
     // Binary operations
     void add(TensorView output, TensorView a, TensorView b)
     {
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == a.totalSize());
-        assert(output.totalSize() == b.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto aData = cast(float*)buffers[a.buffer.id].ptr;
-        auto bData = cast(float*)buffers[b.buffer.id].ptr;
-        
-        // Use stride iterators to handle non-contiguous tensors
-        auto outIter = StrideIterator(output);
-        auto aIter = StrideIterator(a);
-        auto bIter = StrideIterator(b);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = aData[aIter.front] + bData[bIter.front];
-            outIter.popFront();
-            aIter.popFront();
-            bIter.popFront();
-        }
+        binaryOp!((a, b) => a + b)(this, output, a, b);
     }
     
     void mul(TensorView output, TensorView a, TensorView b)
     {
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == a.totalSize());
-        assert(output.totalSize() == b.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto aData = cast(float*)buffers[a.buffer.id].ptr;
-        auto bData = cast(float*)buffers[b.buffer.id].ptr;
-        
-        // Use stride iterators to handle non-contiguous tensors
-        auto outIter = StrideIterator(output);
-        auto aIter = StrideIterator(a);
-        auto bIter = StrideIterator(b);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = aData[aIter.front] * bData[bIter.front];
-            outIter.popFront();
-            aIter.popFront();
-            bIter.popFront();
-        }
+        binaryOp!((a, b) => a * b)(this, output, a, b);
     }
     
     void sub(TensorView output, TensorView a, TensorView b)
     {
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == a.totalSize());
-        assert(output.totalSize() == b.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto aData = cast(float*)buffers[a.buffer.id].ptr;
-        auto bData = cast(float*)buffers[b.buffer.id].ptr;
-        
-        // Use stride iterators to handle non-contiguous tensors
-        auto outIter = StrideIterator(output);
-        auto aIter = StrideIterator(a);
-        auto bIter = StrideIterator(b);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = aData[aIter.front] - bData[bIter.front];
-            outIter.popFront();
-            aIter.popFront();
-            bIter.popFront();
-        }
+        binaryOp!((a, b) => a - b)(this, output, a, b);
     }
     
     void div(TensorView output, TensorView a, TensorView b)
     {
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == a.totalSize());
-        assert(output.totalSize() == b.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto aData = cast(float*)buffers[a.buffer.id].ptr;
-        auto bData = cast(float*)buffers[b.buffer.id].ptr;
-        
-        // Use stride iterators to handle non-contiguous tensors
-        auto outIter = StrideIterator(output);
-        auto aIter = StrideIterator(a);
-        auto bIter = StrideIterator(b);
-        
-        while (!outIter.empty)
-        {
-            outData[outIter.front] = aData[aIter.front] / bData[bIter.front];
-            outIter.popFront();
-            aIter.popFront();
-            bIter.popFront();
-        }
+        binaryOp!((a, b) => a / b)(this, output, a, b);
     }
     
     void mulMask(TensorView output, TensorView a, TensorView b)
     {
-        assert(output.elementSize == float.sizeof);
-        assert(output.totalSize() == a.totalSize());
-        assert(output.totalSize() == b.totalSize());
-        
-        auto outData = cast(float*)buffers[output.buffer.id].ptr;
-        auto aData = cast(float*)buffers[a.buffer.id].ptr;
-        auto bData = cast(float*)buffers[b.buffer.id].ptr;
-        
-        // Use stride iterators to handle non-contiguous tensors
-        auto outIter = StrideIterator(output);
-        auto aIter = StrideIterator(a);
-        auto bIter = StrideIterator(b);
-        
-        while (!outIter.empty)
-        {
-            // output = a * (b > 0)
-            float mask = bData[bIter.front] > 0.0f ? 1.0f : 0.0f;
-            outData[outIter.front] = aData[aIter.front] * mask;
-            outIter.popFront();
-            aIter.popFront();
-            bIter.popFront();
-        }
+        binaryOp!((a, b) => a * (b > 0.0f ? 1.0f : 0.0f))(this, output, a, b);
     }
     
     void matmul(TensorView output, TensorView a, TensorView b)
