@@ -9,43 +9,58 @@ import gl;   // ImportC OpenGL header
 import std.stdio;
 import std.string;
 import std.format;
+import core.sync.mutex;
 
 enum EGL_DEFAULT_DISPLAY = null;
 enum EGL_NO_CONTEXT = null;
 enum EGL_NO_SURFACE = null;
 
+// Global EGL display - initialized once, shared by all contexts
+private __gshared EGLDisplay globalDisplay;
+
+shared static this()
+{
+    // Get default display
+    globalDisplay = eglGetDisplay(cast(void*)EGL_DEFAULT_DISPLAY);
+    if (globalDisplay is null)
+    {
+        throw new Exception("Failed to get EGL display");
+    }
+
+    // Initialize EGL
+    EGLint major, minor;
+    if (!eglInitialize(globalDisplay, &major, &minor))
+    {
+        throw new Exception("Failed to initialize EGL");
+    }
+
+    writeln("EGL initialized globally: ", major, ".", minor);
+}
+
+shared static ~this()
+{
+    if (globalDisplay !is null)
+    {
+        eglTerminate(globalDisplay);
+        globalDisplay = null;
+    }
+}
+
 /**
  * RAII wrapper for OpenGL context.
  * Creates a headless EGL context suitable for compute shaders.
- * Thread-safe - each thread can create its own context.
+ * Thread-safe - each thread can create its own context using the shared display.
  */
 class GLContext
 {
-    private EGLDisplay display;
     private EGLContext context;
     private bool initialized = false;
     
     this()
     {
-        // Serialize EGL initialization to avoid driver race conditions
+        // Serialize context creation to avoid driver race conditions
         synchronized
         {
-            // Get default display
-            display = eglGetDisplay(cast(void*)EGL_DEFAULT_DISPLAY);
-            if (display is null)
-            {
-                throw new Exception("Failed to get EGL display");
-            }
-            
-            // Initialize EGL
-            EGLint major, minor;
-            if (!eglInitialize(display, &major, &minor))
-            {
-                throw new Exception("Failed to initialize EGL");
-            }
-            
-            writeln("EGL initialized: ", major, ".", minor);
-            
             // Choose config for OpenGL (not ES)
             EGLint[3] configAttribs = [
                 EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
@@ -54,16 +69,14 @@ class GLContext
             
             EGLConfig config;
             EGLint numConfigs;
-            if (!eglChooseConfig(display, configAttribs.ptr, &config, 1, &numConfigs) || numConfigs == 0)
+            if (!eglChooseConfig(globalDisplay, configAttribs.ptr, &config, 1, &numConfigs) || numConfigs == 0)
             {
-                eglTerminate(display);
                 throw new Exception("Failed to choose EGL config");
             }
             
             // Bind OpenGL API (not ES)
             if (!eglBindAPI(EGL_OPENGL_API))
             {
-                eglTerminate(display);
                 throw new Exception("Failed to bind OpenGL API");
             }
             
@@ -75,18 +88,16 @@ class GLContext
                 EGL_NONE
             ];
             
-            context = eglCreateContext(display, config, cast(void*)EGL_NO_CONTEXT, contextAttribs.ptr);
+            context = eglCreateContext(globalDisplay, config, cast(void*)EGL_NO_CONTEXT, contextAttribs.ptr);
             if (context is null)
             {
-                eglTerminate(display);
                 throw new Exception("Failed to create EGL context (OpenGL 4.3 Core may not be supported)");
             }
             
             // Make context current (no surface needed for compute!)
-            if (!eglMakeCurrent(display, cast(void*)EGL_NO_SURFACE, cast(void*)EGL_NO_SURFACE, context))
+            if (!eglMakeCurrent(globalDisplay, cast(void*)EGL_NO_SURFACE, cast(void*)EGL_NO_SURFACE, context))
             {
-                eglDestroyContext(display, context);
-                eglTerminate(display);
+                eglDestroyContext(globalDisplay, context);
                 throw new Exception("Failed to make EGL context current");
             }
         }
@@ -112,11 +123,7 @@ class GLContext
         {
             if (context !is null)
             {
-                eglDestroyContext(display, context);
-            }
-            if (display !is null)
-            {
-                eglTerminate(display);
+                eglDestroyContext(globalDisplay, context);
             }
         }
     }
