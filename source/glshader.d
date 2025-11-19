@@ -151,10 +151,10 @@ class ComputeShader
     }
 }
 
-@("ComputeShader basic test")
-unittest
+version(HasOpenGL)
 {
-    try
+    @("ComputeShader basic test")
+    unittest
     {
         auto ctx = new GLContext();
         
@@ -172,9 +172,5 @@ unittest
         shader.dispatch(1);
         
         writeln("ComputeShader test: Successfully compiled and dispatched shader");
-    }
-    catch (Exception e)
-    {
-        writeln("ComputeShader test: Skipped (no GPU/display available): ", e.msg);
     }
 }

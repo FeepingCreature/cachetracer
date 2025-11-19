@@ -77,6 +77,25 @@
   }
   ```
 
+## Version Identifiers
+
+### HasOpenGL
+- Defined when OpenGL 4.3+ compute shader support is available
+- Used to conditionally compile GPU backend tests
+- Set in `dub.json` versions array
+- If not defined, GPU tests will not compile (not skip at runtime)
+
+Example usage:
+```d
+version(HasOpenGL) {
+    @("GPU test")
+    unittest {
+        auto backend = new GLBackend();
+        // ... test code ...
+    }
+}
+```
+
 ## Summary
 
 **Golden Rules:**
@@ -86,3 +105,6 @@
 4. ❌ Never catch exceptions to skip functionality
 5. ❌ Never silently skip tests
 6. ❌ Never try multiple methods with fallback chains
+
+**Version Identifiers:**
+- `HasOpenGL` - OpenGL 4.3+ compute shader support available

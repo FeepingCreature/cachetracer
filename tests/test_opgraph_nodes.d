@@ -19,15 +19,14 @@ Backend createBackend(string name)
     }
     else if (name == "GL")
     {
-        try
+        version(HasOpenGL)
         {
             import glbackend;
             return new GLBackend();
         }
-        catch (Exception e)
+        else
         {
-            writeln("Skipping GL backend tests: ", e.msg);
-            return null;
+            return null;  // GL backend not available on this platform
         }
     }
     assert(false, "Unknown backend: " ~ name);

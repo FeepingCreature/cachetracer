@@ -142,17 +142,12 @@ class GLContext
     }
 }
 
-@("GLContext creation")
-unittest
+version(HasOpenGL)
 {
-    // This test requires a GPU with EGL support
-    try
+    @("GLContext creation")
+    unittest
     {
         auto ctx = new GLContext();
         writeln("GLContext test: Successfully created OpenGL 4.3+ headless context via EGL");
-    }
-    catch (Exception e)
-    {
-        writeln("GLContext test: Skipped (no GPU/EGL available): ", e.msg);
     }
 }
