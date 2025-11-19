@@ -7,6 +7,18 @@ import backend;
 import opgraph;
 
 /**
+ * Generate canonical test data: [1.0, 2.0, 3.0, ..., n]
+ * Useful for creating predictable test inputs.
+ */
+float[] canonicalData(size_t n)
+{
+    float[] data = new float[n];
+    foreach (i; 0 .. n)
+        data[i] = cast(float)(i + 1);
+    return data;
+}
+
+/**
  * Test fixture for creating parameter nodes with less boilerplate.
  */
 struct TestParam
@@ -40,8 +52,12 @@ struct TestParam
         
         if (initialData !is null)
         {
-            // Cast to CPUBackend to access uploadFloats helper
             backend.uploadFloats(param.dataBuffer, initialData);
+        }
+        else
+        {
+            // Use canonical data by default: [1.0, 2.0, 3.0, ...]
+            backend.uploadFloats(param.dataBuffer, canonicalData(size));
         }
         backend.zero(param.gradView);
         
