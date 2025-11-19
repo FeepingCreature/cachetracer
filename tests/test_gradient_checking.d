@@ -104,226 +104,243 @@ float numericalGradient(Backend backend, ParameterNode param, OpNode loss, size_
     return R[numLevels-1][numLevels-1];
 }
 
-@("Gradient checking - Add")
-unittest
+// Helper to create backend by name
+Backend createBackendForGradCheck(string name)
 {
-    import test_helpers;
-    
-    auto backend = new CPUBackend();
-    
-    // Create simple graph: loss = (a + b)^2
-    auto a = TestParam.create(backend, 3);  // [1, 2, 3]
-    auto b = TestParam.create(backend, 3, [4.0f, 5.0f, 6.0f]);
-    
-    // Build graph: (a + b)^2
-    auto sum = new AddNode();
-    sum.inputs = [a.node, b.node];
-    auto square = new MulNode();
-    square.inputs = [sum, sum];
-    
-    // Compute analytical gradients
-    auto eval = new Evaluator(backend, square);
-    eval.materialize();
-    eval.backward();
-    
-    // Check numerical gradients
-    foreach (i; 0 .. 3)
+    if (name == "CPU")
     {
-        float numGradA = numericalGradient(backend, a.node, square, i);
-        float numGradB = numericalGradient(backend, b.node, square, i);
-        
-        auto aGrad = a.downloadGrad(backend);
-        auto bGrad = b.downloadGrad(backend);
-        
-        aGrad[i].should.be.approximately(numGradA, error=0.05);
-        bGrad[i].should.be.approximately(numGradB, error=0.05);
+        return new CPUBackend();
     }
-    
-    a.cleanup(backend);
-    b.cleanup(backend);
+    else if (name == "GL")
+    {
+        import glbackend;
+        return new GLBackend();
+    }
+    assert(false, "Unknown backend: " ~ name);
 }
 
-@("Gradient checking - Mul")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    import test_helpers;
-    
-    auto backend = new CPUBackend();
-    
-    // Create graph: loss = (a * b)^2
-    auto a = TestParam.create(backend, 3);  // [1, 2, 3]
-    auto b = TestParam.create(backend, 3, [4.0f, 5.0f, 6.0f]);
-    
-    // Build graph: (a * b)^2
-    auto prod = new MulNode();
-    prod.inputs = [a.node, b.node];
-    auto square = new MulNode();
-    square.inputs = [prod, prod];
-    
-    // Compute analytical gradients
-    auto eval = new Evaluator(backend, square);
-    eval.materialize();
-    eval.backward();
-    
-    // Check numerical gradients
-    foreach (i; 0 .. 3)
+    @("Gradient checking - Add with " ~ backendName ~ " backend")
+    unittest
     {
-        float numGradA = numericalGradient(backend, a.node, square, i);
-        float numGradB = numericalGradient(backend, b.node, square, i);
+        import test_helpers;
         
-        auto aGrad = a.downloadGrad(backend);
-        auto bGrad = b.downloadGrad(backend);
+        auto backend = createBackendForGradCheck(backendName);
+    
+        // Create simple graph: loss = (a + b)^2
+        auto a = TestParam.create(backend, 3);  // [1, 2, 3]
+        auto b = TestParam.create(backend, 3, [4.0f, 5.0f, 6.0f]);
+
+        // Build graph: (a + b)^2
+        auto sum = new AddNode();
+        sum.inputs = [a.node, b.node];
+        auto square = new MulNode();
+        square.inputs = [sum, sum];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        // Check numerical gradients
+        foreach (i; 0 .. 3)
+        {
+            float numGradA = numericalGradient(backend, a.node, square, i);
+            float numGradB = numericalGradient(backend, b.node, square, i);
+
+            auto aGrad = a.downloadGrad(backend);
+            auto bGrad = b.downloadGrad(backend);
+
+            aGrad[i].should.be.approximately(numGradA, error=0.05);
+            bGrad[i].should.be.approximately(numGradB, error=0.05);
+        }
+    
+        a.cleanup(backend);
+        b.cleanup(backend);
+    }
+
+    @("Gradient checking - Mul with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
         
-        aGrad[i].should.be.approximately(numGradA, error=0.1);
-        bGrad[i].should.be.approximately(numGradB, error=0.1);
-    }
+        auto backend = createBackendForGradCheck(backendName);
     
-    a.cleanup(backend);
-    b.cleanup(backend);
-}
+        // Create graph: loss = (a * b)^2
+        auto a = TestParam.create(backend, 3);  // [1, 2, 3]
+        auto b = TestParam.create(backend, 3, [4.0f, 5.0f, 6.0f]);
 
-@("Gradient checking - Exp")
-unittest
-{
-    import test_helpers;
-    
-    auto backend = new CPUBackend();
-    
-    // Create graph: loss = exp(a)^2
-    auto a = TestParam.create(backend, 3, [0.1f, 0.2f, 0.3f]);
-    
-    // Build graph: exp(a)^2
-    auto expNode = new ExpNode();
-    expNode.inputs = [a.node];
-    auto square = new MulNode();
-    square.inputs = [expNode, expNode];
-    
-    // Compute analytical gradients
-    auto eval = new Evaluator(backend, square);
-    eval.materialize();
-    eval.backward();
-    
-    // Check numerical gradients
-    foreach (i; 0 .. 3)
-    {
-        float numGrad = numericalGradient(backend, a.node, square, i);
-        auto aGrad = a.downloadGrad(backend);
-        aGrad[i].should.be.approximately(numGrad, error=0.01);
-    }
-    
-    a.cleanup(backend);
-}
+        // Build graph: (a * b)^2
+        auto prod = new MulNode();
+        prod.inputs = [a.node, b.node];
+        auto square = new MulNode();
+        square.inputs = [prod, prod];
 
-@("Gradient checking - Log")
-unittest
-{
-    import test_helpers;
-    
-    auto backend = new CPUBackend();
-    
-    // Create graph: loss = log(a)^2
-    auto a = TestParam.create(backend, 3, [1.5f, 2.0f, 2.5f]);
-    
-    // Build graph: log(a)^2
-    auto logNode = new LogNode();
-    logNode.inputs = [a.node];
-    auto square = new MulNode();
-    square.inputs = [logNode, logNode];
-    
-    // Compute analytical gradients
-    auto eval = new Evaluator(backend, square);
-    eval.materialize();
-    eval.backward();
-    
-    // Check numerical gradients
-    foreach (i; 0 .. 3)
-    {
-        float numGrad = numericalGradient(backend, a.node, square, i);
-        auto aGrad = a.downloadGrad(backend);
-        aGrad[i].should.be.approximately(numGrad, error=0.01);
-    }
-    
-    a.cleanup(backend);
-}
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
 
-@("Gradient checking - Relu")
-unittest
-{
-    import test_helpers;
-    
-    auto backend = new CPUBackend();
-    
-    // Create graph: loss = relu(a)^2
-    auto a = TestParam.create(backend, 5, [-2.0f, -0.5f, 0.0f, 0.5f, 2.0f]);
-    
-    // Build graph: relu(a)^2
-    auto reluNode = new ReluNode();
-    reluNode.inputs = [a.node];
-    auto square = new MulNode();
-    square.inputs = [reluNode, reluNode];
-    
-    // Compute analytical gradients
-    auto eval = new Evaluator(backend, square);
-    eval.materialize();
-    eval.backward();
-    
-    // Check numerical gradients (skip exactly zero - discontinuous)
-    foreach (i; [0, 1, 3, 4])
-    {
-        float numGrad = numericalGradient(backend, a.node, square, i);
-        auto aGrad = a.downloadGrad(backend);
-        aGrad[i].should.be.approximately(numGrad, error=0.01);
-    }
-    
-    a.cleanup(backend);
-}
+        // Check numerical gradients
+        foreach (i; 0 .. 3)
+        {
+            float numGradA = numericalGradient(backend, a.node, square, i);
+            float numGradB = numericalGradient(backend, b.node, square, i);
 
-@("Gradient checking - MatMul")
-unittest
-{
-    import test_helpers;
+            auto aGrad = a.downloadGrad(backend);
+            auto bGrad = b.downloadGrad(backend);
+
+            aGrad[i].should.be.approximately(numGradA, error=0.1);
+            bGrad[i].should.be.approximately(numGradB, error=0.1);
+        }
     
-    auto backend = new CPUBackend();
-    
-    // Create graph: loss = (a @ b)^2
-    // a: 2x3, b: 3x2
-    auto aBuffer = backend.allocate(6 * float.sizeof);
-    auto aGradBuffer = backend.allocate(6 * float.sizeof);
-    auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    auto aGradView = TensorView(aGradBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(aBuffer, canonicalData(6));  // [1, 2, 3, 4, 5, 6]
-    backend.zero(aGradView);
-    auto a = new ParameterNode(aView, aGradView);
-    
-    auto bBuffer = backend.allocate(6 * float.sizeof);
-    auto bGradBuffer = backend.allocate(6 * float.sizeof);
-    auto bView = TensorView(bBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
-    auto bGradView = TensorView(bGradBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(bBuffer, [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f]);
-    backend.zero(bGradView);
-    auto b = new ParameterNode(bView, bGradView);
-    
-    // Build graph: (a @ b)^2
-    auto matmul = new MatMulNode();
-    matmul.inputs = [a, b];
-    auto square = new MulNode();
-    square.inputs = [matmul, matmul];
-    
-    // Compute analytical gradients
-    auto eval = new Evaluator(backend, square);
-    eval.materialize();
-    eval.backward();
-    
-    auto aGrad = cast(float[])backend.download(aGradBuffer, 6 * float.sizeof);
-    auto bGrad = cast(float[])backend.download(bGradBuffer, 6 * float.sizeof);
-    
-    // Check numerical gradients
-    foreach (i; 0 .. 6)
+        a.cleanup(backend);
+        b.cleanup(backend);
+    }
+
+    @("Gradient checking - Exp with " ~ backendName ~ " backend")
+    unittest
     {
-        float numGradA = numericalGradient(backend, a, square, i);
-        float numGradB = numericalGradient(backend, b, square, i);
+        import test_helpers;
         
-        aGrad[i].should.be.approximately(numGradA, error=0.2);
-        bGrad[i].should.be.approximately(numGradB, error=0.2);
+        auto backend = createBackendForGradCheck(backendName);
+    
+        // Create graph: loss = exp(a)^2
+        auto a = TestParam.create(backend, 3, [0.1f, 0.2f, 0.3f]);
+
+        // Build graph: exp(a)^2
+        auto expNode = new ExpNode();
+        expNode.inputs = [a.node];
+        auto square = new MulNode();
+        square.inputs = [expNode, expNode];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        // Check numerical gradients
+        foreach (i; 0 .. 3)
+        {
+            float numGrad = numericalGradient(backend, a.node, square, i);
+            auto aGrad = a.downloadGrad(backend);
+            aGrad[i].should.be.approximately(numGrad, error=0.01);
+        }
+        a.cleanup(backend);
+    }
+
+    @("Gradient checking - Log with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
+        
+        auto backend = createBackendForGradCheck(backendName);
+    
+        // Create graph: loss = log(a)^2
+        auto a = TestParam.create(backend, 3, [1.5f, 2.0f, 2.5f]);
+
+        // Build graph: log(a)^2
+        auto logNode = new LogNode();
+        logNode.inputs = [a.node];
+        auto square = new MulNode();
+        square.inputs = [logNode, logNode];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        // Check numerical gradients
+        foreach (i; 0 .. 3)
+        {
+            float numGrad = numericalGradient(backend, a.node, square, i);
+            auto aGrad = a.downloadGrad(backend);
+            aGrad[i].should.be.approximately(numGrad, error=0.01);
+        }
+    
+        a.cleanup(backend);
+    }
+
+    @("Gradient checking - Relu with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
+        
+        auto backend = createBackendForGradCheck(backendName);
+    
+        // Create graph: loss = relu(a)^2
+        auto a = TestParam.create(backend, 5, [-2.0f, -0.5f, 0.0f, 0.5f, 2.0f]);
+
+        // Build graph: relu(a)^2
+        auto reluNode = new ReluNode();
+        reluNode.inputs = [a.node];
+        auto square = new MulNode();
+        square.inputs = [reluNode, reluNode];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        // Check numerical gradients (skip exactly zero - discontinuous)
+        foreach (i; [0, 1, 3, 4])
+        {
+            float numGrad = numericalGradient(backend, a.node, square, i);
+            auto aGrad = a.downloadGrad(backend);
+            aGrad[i].should.be.approximately(numGrad, error=0.01);
+        }
+    
+        a.cleanup(backend);
+    }
+
+    @("Gradient checking - MatMul with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
+        
+        auto backend = createBackendForGradCheck(backendName);
+    
+        // Create graph: loss = (a @ b)^2
+        // a: 2x3, b: 3x2
+        auto aBuffer = backend.allocate(6 * float.sizeof);
+        auto aGradBuffer = backend.allocate(6 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        auto aGradView = TensorView(aGradBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, canonicalData(6));  // [1, 2, 3, 4, 5, 6]
+        backend.zero(aGradView);
+        auto a = new ParameterNode(aView, aGradView);
+
+        auto bBuffer = backend.allocate(6 * float.sizeof);
+        auto bGradBuffer = backend.allocate(6 * float.sizeof);
+        auto bView = TensorView(bBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        auto bGradView = TensorView(bGradBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f]);
+        backend.zero(bGradView);
+        auto b = new ParameterNode(bView, bGradView);
+
+        // Build graph: (a @ b)^2
+        auto matmul = new MatMulNode();
+        matmul.inputs = [a, b];
+        auto square = new MulNode();
+        square.inputs = [matmul, matmul];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        auto aGrad = cast(float[])backend.download(aGradBuffer, 6 * float.sizeof);
+        auto bGrad = cast(float[])backend.download(bGradBuffer, 6 * float.sizeof);
+
+        // Check numerical gradients
+        foreach (i; 0 .. 6)
+        {
+            float numGradA = numericalGradient(backend, a, square, i);
+            float numGradB = numericalGradient(backend, b, square, i);
+
+            aGrad[i].should.be.approximately(numGradA, error=0.2);
+            bGrad[i].should.be.approximately(numGradB, error=0.2);
+        }
     }
 }

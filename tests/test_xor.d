@@ -12,10 +12,27 @@ import symbolic;
 import evaluator;
 import optimizer;
 
-@("XOR training with TypedBuilder")
-unittest
+// Helper to create backend by name
+Backend createBackendForXOR(string name)
 {
-    auto backend = new CPUBackend();
+    if (name == "CPU")
+    {
+        return new CPUBackend();
+    }
+    else if (name == "GL")
+    {
+        import glbackend;
+        return new GLBackend();
+    }
+    assert(false, "Unknown backend: " ~ name);
+}
+
+static foreach (backendName; ["CPU", "GL"])
+{
+    @("XOR training with TypedBuilder and " ~ backendName ~ " backend")
+    unittest
+    {
+        auto backend = createBackendForXOR(backendName);
     auto builder = TypedBuilder(backend);
     
     // XOR dataset: 4 samples, 2 inputs, 1 output
@@ -109,8 +126,9 @@ unittest
     writeln("    [1, 0] -> ", predictions[2], " (expected ~1)");
     writeln("    [1, 1] -> ", predictions[3], " (expected ~0)");
     
-    predictions[0].should.be.approximately(0.0f, error=1e-4);
-    predictions[1].should.be.approximately(1.0f, error=1e-4);
-    predictions[2].should.be.approximately(1.0f, error=1e-4);
-    predictions[3].should.be.approximately(0.0f, error=1e-4);
+        predictions[0].should.be.approximately(0.0f, error=1e-4);
+        predictions[1].should.be.approximately(1.0f, error=1e-4);
+        predictions[2].should.be.approximately(1.0f, error=1e-4);
+        predictions[3].should.be.approximately(0.0f, error=1e-4);
+    }
 }

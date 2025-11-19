@@ -328,6 +328,399 @@ class GLBackend : Backend
     }
     
     /**
+     * Generate GLSL shader for sum reduction along an axis.
+     * Each thread computes one output element by summing over the reduction axis.
+     */
+    private string generateSumShader(size_t rank, size_t axis)
+    {
+        // Generate dimension uniforms
+        string dimUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            dimUniforms ~= format!"uniform uint in_dim%d;\n"(i);
+        }
+        
+        // Generate stride uniforms
+        string strideUniforms = "";
+        foreach (i; 0 .. rank - 1)  // Output has one fewer dimension
+        {
+            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
+        }
+        
+        // Generate code to decompose output linear index to multi-dimensional indices
+        string indexDecomp = "    // Decompose output linear index\n";
+        indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
+        indexDecomp ~= "    uint temp = linear_idx;\n";
+        
+        size_t outDim = 0;
+        foreach_reverse (i; 0 .. rank)
+        {
+            if (i == axis) continue;  // Skip reduction axis
+            
+            if (outDim == rank - 2)  // Last output dimension
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
+            }
+            else
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
+                indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+            }
+            outDim++;
+        }
+        
+        // Generate code to calculate output buffer index
+        string outIndexCalc = "    uint out_idx = out_offset";
+        outDim = 0;
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis) continue;
+            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
+            outDim++;
+        }
+        outIndexCalc ~= ";\n";
+        
+        // Generate code to build input indices and sum over reduction axis
+        string sumLoop = "    // Sum over reduction axis\n";
+        sumLoop ~= "    float sum = 0.0;\n";
+        sumLoop ~= "    for (uint k = 0; k < axis_size; k++) {\n";
+        sumLoop ~= "        uint in_idx = in_offset";
+        
+        outDim = 0;
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis)
+            {
+                sumLoop ~= " + k * in_stride" ~ i.to!string;
+            }
+            else
+            {
+                sumLoop ~= format!" + out_indices[%d] * in_stride%d"(outDim, i);
+                outDim++;
+            }
+        }
+        sumLoop ~= ";\n";
+        sumLoop ~= "        sum += in_buf.data[in_idx];\n";
+        sumLoop ~= "    }\n";
+        
+        return format!q{#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
+
+uniform uint out_offset, in_offset;
+uniform uint axis_size;
+%s%s
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    // Total output elements (input size / axis_size)
+    uint total_output = 1;
+%s
+    if (linear_idx >= total_output) return;
+
+%s%s%s
+    out_buf.data[out_idx] = sum;
+}}(dimUniforms, strideUniforms, 
+   generateOutputSizeCalc(rank, axis),
+   indexDecomp, outIndexCalc, sumLoop);
+    }
+    
+    /**
+     * Generate GLSL shader for max reduction along an axis.
+     */
+    private string generateMaxShader(size_t rank, size_t axis)
+    {
+        // Very similar to sum, but use max instead of sum
+        string dimUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            dimUniforms ~= format!"uniform uint in_dim%d;\n"(i);
+        }
+        
+        string strideUniforms = "";
+        foreach (i; 0 .. rank - 1)
+        {
+            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
+        }
+        
+        string indexDecomp = "    // Decompose output linear index\n";
+        indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
+        indexDecomp ~= "    uint temp = linear_idx;\n";
+        
+        size_t outDim = 0;
+        foreach_reverse (i; 0 .. rank)
+        {
+            if (i == axis) continue;
+            
+            if (outDim == rank - 2)
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
+            }
+            else
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
+                indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+            }
+            outDim++;
+        }
+        
+        string outIndexCalc = "    uint out_idx = out_offset";
+        outDim = 0;
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis) continue;
+            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
+            outDim++;
+        }
+        outIndexCalc ~= ";\n";
+        
+        string maxLoop = "    // Max over reduction axis\n";
+        maxLoop ~= "    float max_val = -1.0 / 0.0;  // -infinity\n";
+        maxLoop ~= "    for (uint k = 0; k < axis_size; k++) {\n";
+        maxLoop ~= "        uint in_idx = in_offset";
+        
+        outDim = 0;
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis)
+            {
+                maxLoop ~= " + k * in_stride" ~ i.to!string;
+            }
+            else
+            {
+                maxLoop ~= format!" + out_indices[%d] * in_stride%d"(outDim, i);
+                outDim++;
+            }
+        }
+        maxLoop ~= ";\n";
+        maxLoop ~= "        max_val = max(max_val, in_buf.data[in_idx]);\n";
+        maxLoop ~= "    }\n";
+        
+        return format!q{#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
+
+uniform uint out_offset, in_offset;
+uniform uint axis_size;
+%s%s
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    uint total_output = 1;
+%s
+    if (linear_idx >= total_output) return;
+
+%s%s%s
+    out_buf.data[out_idx] = max_val;
+}}(dimUniforms, strideUniforms,
+   generateOutputSizeCalc(rank, axis),
+   indexDecomp, outIndexCalc, maxLoop);
+    }
+    
+    /**
+     * Generate GLSL shader for broadcast operation.
+     * Each thread computes one output element by reading from the corresponding input element.
+     */
+    private string generateBroadcastShader(size_t rank, size_t axis)
+    {
+        string dimUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            dimUniforms ~= format!"uniform uint out_dim%d;\n"(i);
+        }
+        
+        string strideUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank - 1)  // Input has one fewer dimension
+        {
+            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
+        }
+        
+        // Decompose output linear index
+        string indexDecomp = "    // Decompose output linear index\n";
+        indexDecomp ~= "    uint out_indices[" ~ rank.to!string ~ "];\n";
+        indexDecomp ~= "    uint temp = linear_idx;\n";
+        
+        foreach_reverse (i; 0 .. rank)
+        {
+            if (i == rank - 1)
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(i);
+            }
+            else
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp %% out_dim%d;\n"(i, i);
+                indexDecomp ~= format!"    temp /= out_dim%d;\n"(i);
+            }
+        }
+        
+        // Calculate output index
+        string outIndexCalc = "    uint out_idx = out_offset";
+        foreach (i; 0 .. rank)
+        {
+            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(i, i);
+        }
+        outIndexCalc ~= ";\n";
+        
+        // Calculate input index (skip broadcast axis)
+        string inIndexCalc = "    uint in_idx = in_offset";
+        size_t inDim = 0;
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis) continue;  // Skip broadcast axis
+            inIndexCalc ~= format!" + out_indices[%d] * in_stride%d"(i, inDim);
+            inDim++;
+        }
+        inIndexCalc ~= ";\n";
+        
+        return format!q{#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
+
+uniform uint out_offset, in_offset;
+uniform uint total_size;
+%s%s
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    if (linear_idx >= total_size) return;
+
+%s%s%s
+    out_buf.data[out_idx] = in_buf.data[in_idx];
+}}(dimUniforms, strideUniforms, indexDecomp, outIndexCalc, inIndexCalc);
+    }
+    
+    /**
+     * Generate GLSL shader for max backward operation.
+     * Sets gradient where input == max output.
+     */
+    private string generateMaxBackwardShader(size_t rank, size_t axis)
+    {
+        string dimUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            dimUniforms ~= format!"uniform uint in_dim%d;\n"(i);
+        }
+        
+        string strideUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint grad_in_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank - 1)  // grad_out has one fewer dimension
+        {
+            strideUniforms ~= format!"uniform uint grad_out_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank - 1)  // output has one fewer dimension
+        {
+            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
+        }
+        
+        // Decompose input linear index
+        string indexDecomp = "    // Decompose input linear index\n";
+        indexDecomp ~= "    uint in_indices[" ~ rank.to!string ~ "];\n";
+        indexDecomp ~= "    uint temp = linear_idx;\n";
+        
+        foreach_reverse (i; 0 .. rank)
+        {
+            if (i == rank - 1)
+            {
+                indexDecomp ~= format!"    in_indices[%d] = temp;\n"(i);
+            }
+            else
+            {
+                indexDecomp ~= format!"    in_indices[%d] = temp %% in_dim%d;\n"(i, i);
+                indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+            }
+        }
+        
+        // Calculate input indices
+        string gradInIndexCalc = "    uint grad_in_idx = grad_in_offset";
+        foreach (i; 0 .. rank)
+        {
+            gradInIndexCalc ~= format!" + in_indices[%d] * grad_in_stride%d"(i, i);
+        }
+        gradInIndexCalc ~= ";\n";
+        
+        string inIndexCalc = "    uint in_idx = in_offset";
+        foreach (i; 0 .. rank)
+        {
+            inIndexCalc ~= format!" + in_indices[%d] * in_stride%d"(i, i);
+        }
+        inIndexCalc ~= ";\n";
+        
+        // Calculate output indices (skip reduction axis)
+        string outIndexCalc = "    uint out_idx = out_offset";
+        string gradOutIndexCalc = "    uint grad_out_idx = grad_out_offset";
+        size_t outDim = 0;
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis) continue;
+            outIndexCalc ~= format!" + in_indices[%d] * out_stride%d"(i, outDim);
+            gradOutIndexCalc ~= format!" + in_indices[%d] * grad_out_stride%d"(i, outDim);
+            outDim++;
+        }
+        outIndexCalc ~= ";\n";
+        gradOutIndexCalc ~= ";\n";
+        
+        return format!q{#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer GradInput { float data[]; } grad_in_buf;
+layout(std430, binding = 1) buffer GradOutput { float data[]; } grad_out_buf;
+layout(std430, binding = 2) buffer Input { float data[]; } in_buf;
+layout(std430, binding = 3) buffer Output { float data[]; } out_buf;
+
+uniform uint grad_in_offset, grad_out_offset, in_offset, out_offset;
+uniform uint total_size;
+%s%s
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    if (linear_idx >= total_size) return;
+
+%s%s%s%s%s
+    // Set gradient if this element is the max
+    if (in_buf.data[in_idx] == out_buf.data[out_idx]) {
+        grad_in_buf.data[grad_in_idx] = grad_out_buf.data[grad_out_idx];
+    }
+}}(dimUniforms, strideUniforms, indexDecomp, gradInIndexCalc, inIndexCalc, outIndexCalc, gradOutIndexCalc);
+    }
+    
+    /**
+     * Helper to generate output size calculation for reduction operations.
+     */
+    private string generateOutputSizeCalc(size_t rank, size_t axis)
+    {
+        string code = "";
+        foreach (i; 0 .. rank)
+        {
+            if (i != axis)
+            {
+                code ~= format!"    total_output *= in_dim%d;\n"(i);
+            }
+        }
+        return code;
+    }
+    
+    /**
      * Generate GLSL shader for batched matrix multiplication.
      */
     private string generateMatmulShader(size_t numBatchDims, size_t M, size_t K, size_t N)
@@ -437,22 +830,235 @@ void main() {
     // Reduce operations
     void sum(TensorView output, TensorView input, size_t axis)
     {
-        assert(false, "sum not implemented yet");
+        import gl;
+        
+        assert(output.buffer.id in bufferMap);
+        assert(input.buffer.id in bufferMap);
+        assert(axis < input.dims.length, "Axis out of bounds");
+        
+        // Validate output shape
+        assert(output.dims.length == input.dims.length - 1, "Output should have one fewer dimension");
+        size_t outIdx = 0;
+        foreach (i; 0 .. input.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(output.dims[outIdx] == input.dims[i], "Output shape mismatch");
+                outIdx++;
+            }
+        }
+        
+        // Zero output first
+        zero(output);
+        
+        // Generate reduction shader
+        string shaderSource = generateSumShader(input.dims.length, axis);
+        auto shader = getShader(shaderSource);
+        shader.use();
+        
+        // Bind buffers
+        shader.bindSSBO(0, bufferMap[output.buffer.id]);
+        shader.bindSSBO(1, bufferMap[input.buffer.id]);
+        
+        // Set uniforms
+        shader.setUniform("out_offset", cast(uint)output.offset);
+        shader.setUniform("in_offset", cast(uint)input.offset);
+        shader.setUniform("axis_size", cast(uint)input.dims[axis]);
+        
+        // Set all dimension sizes
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_dim%d"(i), cast(uint)input.dims[i]);
+        }
+        
+        // Set strides
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_stride%d"(i), cast(uint)output.strides[i]);
+        }
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_stride%d"(i), cast(uint)input.strides[i]);
+        }
+        
+        // Dispatch: one thread per output element
+        const numWorkGroups = (output.totalSize() + 255) / 256;
+        shader.dispatch(cast(uint)numWorkGroups);
     }
     
     void max(TensorView output, TensorView input, size_t axis)
     {
-        assert(false, "max not implemented yet");
+        import gl;
+        
+        assert(output.buffer.id in bufferMap);
+        assert(input.buffer.id in bufferMap);
+        assert(axis < input.dims.length, "Axis out of bounds");
+        
+        // Validate output shape
+        assert(output.dims.length == input.dims.length - 1, "Output should have one fewer dimension");
+        size_t outIdx = 0;
+        foreach (i; 0 .. input.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(output.dims[outIdx] == input.dims[i], "Output shape mismatch");
+                outIdx++;
+            }
+        }
+        
+        // Initialize output to -infinity
+        float[] negInf = new float[output.totalSize()];
+        negInf[] = -float.infinity;
+        upload(output.buffer, cast(const ubyte[])negInf);
+        
+        // Generate reduction shader
+        string shaderSource = generateMaxShader(input.dims.length, axis);
+        auto shader = getShader(shaderSource);
+        shader.use();
+        
+        // Bind buffers
+        shader.bindSSBO(0, bufferMap[output.buffer.id]);
+        shader.bindSSBO(1, bufferMap[input.buffer.id]);
+        
+        // Set uniforms
+        shader.setUniform("out_offset", cast(uint)output.offset);
+        shader.setUniform("in_offset", cast(uint)input.offset);
+        shader.setUniform("axis_size", cast(uint)input.dims[axis]);
+        
+        // Set all dimension sizes
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_dim%d"(i), cast(uint)input.dims[i]);
+        }
+        
+        // Set strides
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_stride%d"(i), cast(uint)output.strides[i]);
+        }
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_stride%d"(i), cast(uint)input.strides[i]);
+        }
+        
+        // Dispatch: one thread per output element
+        const numWorkGroups = (output.totalSize() + 255) / 256;
+        shader.dispatch(cast(uint)numWorkGroups);
     }
     
     void broadcast(TensorView output, TensorView input, size_t axis)
     {
-        assert(false, "broadcast not implemented yet");
+        import gl;
+        
+        assert(output.buffer.id in bufferMap);
+        assert(input.buffer.id in bufferMap);
+        assert(axis < output.dims.length, "Axis out of bounds");
+        
+        // Validate input shape
+        assert(input.dims.length == output.dims.length - 1, "Input should have one fewer dimension");
+        size_t inIdx = 0;
+        foreach (i; 0 .. output.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(input.dims[inIdx] == output.dims[i], "Shape mismatch");
+                inIdx++;
+            }
+        }
+        
+        // Generate broadcast shader
+        string shaderSource = generateBroadcastShader(output.dims.length, axis);
+        auto shader = getShader(shaderSource);
+        shader.use();
+        
+        // Bind buffers
+        shader.bindSSBO(0, bufferMap[output.buffer.id]);
+        shader.bindSSBO(1, bufferMap[input.buffer.id]);
+        
+        // Set uniforms
+        shader.setUniform("out_offset", cast(uint)output.offset);
+        shader.setUniform("in_offset", cast(uint)input.offset);
+        shader.setUniform("total_size", cast(uint)output.totalSize());
+        
+        // Set all dimension sizes
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_dim%d"(i), cast(uint)output.dims[i]);
+        }
+        
+        // Set strides
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_stride%d"(i), cast(uint)output.strides[i]);
+        }
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_stride%d"(i), cast(uint)input.strides[i]);
+        }
+        
+        // Dispatch: one thread per output element
+        const numWorkGroups = (output.totalSize() + 255) / 256;
+        shader.dispatch(cast(uint)numWorkGroups);
     }
     
     void maxBackward(TensorView gradInput, TensorView gradOutput, TensorView input, TensorView output, size_t axis)
     {
-        assert(false, "maxBackward not implemented yet");
+        import gl;
+        
+        assert(gradInput.buffer.id in bufferMap);
+        assert(gradOutput.buffer.id in bufferMap);
+        assert(input.buffer.id in bufferMap);
+        assert(output.buffer.id in bufferMap);
+        assert(axis < input.dims.length, "Axis out of bounds");
+        
+        // Zero gradient input first
+        zero(gradInput);
+        
+        // Generate maxBackward shader
+        string shaderSource = generateMaxBackwardShader(input.dims.length, axis);
+        auto shader = getShader(shaderSource);
+        shader.use();
+        
+        // Bind buffers
+        shader.bindSSBO(0, bufferMap[gradInput.buffer.id]);
+        shader.bindSSBO(1, bufferMap[gradOutput.buffer.id]);
+        shader.bindSSBO(2, bufferMap[input.buffer.id]);
+        shader.bindSSBO(3, bufferMap[output.buffer.id]);
+        
+        // Set uniforms
+        shader.setUniform("grad_in_offset", cast(uint)gradInput.offset);
+        shader.setUniform("grad_out_offset", cast(uint)gradOutput.offset);
+        shader.setUniform("in_offset", cast(uint)input.offset);
+        shader.setUniform("out_offset", cast(uint)output.offset);
+        shader.setUniform("total_size", cast(uint)input.totalSize());
+        
+        // Set all dimension sizes
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_dim%d"(i), cast(uint)input.dims[i]);
+        }
+        
+        // Set strides
+        foreach (i; 0 .. gradInput.dims.length)
+        {
+            shader.setUniform(format!"grad_in_stride%d"(i), cast(uint)gradInput.strides[i]);
+        }
+        foreach (i; 0 .. gradOutput.dims.length)
+        {
+            shader.setUniform(format!"grad_out_stride%d"(i), cast(uint)gradOutput.strides[i]);
+        }
+        foreach (i; 0 .. input.dims.length)
+        {
+            shader.setUniform(format!"in_stride%d"(i), cast(uint)input.strides[i]);
+        }
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_stride%d"(i), cast(uint)output.strides[i]);
+        }
+        
+        // Dispatch: one thread per input element
+        const numWorkGroups = (input.totalSize() + 255) / 256;
+        shader.dispatch(cast(uint)numWorkGroups);
     }
     
     // Movement operations
