@@ -11,6 +11,61 @@ import std.format;
 import std.stdio;
 
 /**
+ * Generate element-wise operation shader source.
+ * 
+ * Params:
+ *   operation = GLSL expression (e.g., "a + b", "-a", "exp(a)")
+ *   numInputs = Number of input buffers (1 for unary, 2 for binary)
+ */
+private string generateElementwiseShader(string operation, size_t numInputs)
+{
+    string bufferDecls = "layout(std430, binding = 0) buffer Output { float data[]; } out_buf;\n";
+    string uniforms = "uniform uint size;\n    uniform uint out_offset";
+    string uniformDecls = "out_stride";
+    
+    foreach (i; 0 .. numInputs)
+    {
+        char letter = cast(char)('a' + i);
+        bufferDecls ~= format!"    layout(std430, binding = %d) buffer Input%c { float data[]; } in_%c;\n"(
+            i + 1, letter, letter);
+        uniforms ~= format!", in_%c_offset"(letter);
+        uniformDecls ~= format!", in_%c_stride"(letter);
+    }
+    uniforms ~= ";\n    uniform uint " ~ uniformDecls ~ ";\n";
+    
+    // Build index calculations
+    string indexCalcs = "uint out_idx = out_offset + idx * out_stride;\n";
+    foreach (i; 0 .. numInputs)
+    {
+        char letter = cast(char)('a' + i);
+        indexCalcs ~= format!"        uint in_%c_idx = in_%c_offset + idx * in_%c_stride;\n"(
+            letter, letter, letter);
+    }
+    
+    // Build operation expression
+    string expr = operation;
+    foreach (i; 0 .. numInputs)
+    {
+        char letter = cast(char)('a' + i);
+        import std.array : replace;
+        expr = expr.replace([letter], format!"in_%c.data[in_%c_idx]"(letter, letter));
+    }
+    
+    return format!q{#version 430
+    layout(local_size_x = 256) in;
+    
+    %s
+    %s
+    void main() {
+        uint idx = gl_GlobalInvocationID.x;
+        if (idx >= size) return;
+        
+        %s
+        out_buf.data[out_idx] = %s;
+    }}(bufferDecls, uniforms, indexCalcs, expr);
+}
+
+/**
  * OpenGL backend using compute shaders.
  */
 class GLBackend : Backend
@@ -19,19 +74,28 @@ class GLBackend : Backend
     private GLuint[size_t] bufferMap;  // BufferID.id -> GL buffer handle
     private size_t nextID = 1;
     
-    // Compiled shaders
-    private ComputeShader addShader;
-    private ComputeShader mulShader;
-    private ComputeShader negShader;
+    // Shader cache: operation string -> compiled shader
+    private ComputeShader[string] shaderCache;
     
     this()
     {
         context = new GLContext();
+    }
+    
+    /**
+     * Get or compile a shader for the given operation.
+     */
+    private ComputeShader getShader(string operation, size_t numInputs)
+    {
+        string key = format!"%s_%d"(operation, numInputs);
         
-        // Compile shaders
-        addShader = new ComputeShader(context, ADD_SHADER_SOURCE);
-        mulShader = new ComputeShader(context, MUL_SHADER_SOURCE);
-        negShader = new ComputeShader(context, NEG_SHADER_SOURCE);
+        if (key !in shaderCache)
+        {
+            string source = generateElementwiseShader(operation, numInputs);
+            shaderCache[key] = new ComputeShader(context, source);
+        }
+        
+        return shaderCache[key];
     }
     
     BufferID allocate(size_t bytes)
@@ -128,9 +192,11 @@ class GLBackend : Backend
         upload(dst.buffer, data);
     }
     
-    // Helper to dispatch element-wise operations
+    /**
+     * Helper to dispatch element-wise operations.
+     */
     private void dispatchElementwise(
-        ComputeShader shader,
+        string operation,
         TensorView output,
         TensorView[] inputs)
     {
@@ -138,6 +204,7 @@ class GLBackend : Backend
         foreach (input; inputs)
             assert(input.buffer.id in bufferMap);
         
+        auto shader = getShader(operation, inputs.length);
         shader.use();
         
         // Bind buffers
@@ -171,53 +238,53 @@ class GLBackend : Backend
     // Unary operations
     void neg(TensorView output, TensorView input)
     {
-        dispatchElementwise(negShader, output, [input]);
+        dispatchElementwise("-a", output, [input]);
     }
     
     void exp(TensorView output, TensorView input)
     {
-        assert(false, "exp not implemented yet");
+        dispatchElementwise("exp(a)", output, [input]);
     }
     
     void log(TensorView output, TensorView input)
     {
-        assert(false, "log not implemented yet");
+        dispatchElementwise("log(a)", output, [input]);
     }
     
     void relu(TensorView output, TensorView input)
     {
-        assert(false, "relu not implemented yet");
+        dispatchElementwise("max(0.0, a)", output, [input]);
     }
     
     void sqrt(TensorView output, TensorView input)
     {
-        assert(false, "sqrt not implemented yet");
+        dispatchElementwise("sqrt(a)", output, [input]);
     }
     
     // Binary operations
     void add(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise(addShader, output, [a, b]);
+        dispatchElementwise("a + b", output, [a, b]);
     }
     
     void mul(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise(mulShader, output, [a, b]);
+        dispatchElementwise("a * b", output, [a, b]);
     }
     
     void sub(TensorView output, TensorView a, TensorView b)
     {
-        assert(false, "sub not implemented yet");
+        dispatchElementwise("a - b", output, [a, b]);
     }
     
     void div(TensorView output, TensorView a, TensorView b)
     {
-        assert(false, "div not implemented yet");
+        dispatchElementwise("a / b", output, [a, b]);
     }
     
     void mulMask(TensorView output, TensorView a, TensorView b)
     {
-        assert(false, "mulMask not implemented yet");
+        dispatchElementwise("a * (b > 0.0 ? 1.0 : 0.0)", output, [a, b]);
     }
     
     // Matrix operations
@@ -323,74 +390,3 @@ class GLBackend : Backend
     }
 }
 
-// Shader source code - explicit implementations
-
-enum ADD_SHADER_SOURCE = q{
-    #version 430
-    layout(local_size_x = 256) in;
-    
-    layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-    layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
-    layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
-    
-    uniform uint size;
-    uniform uint out_offset, in_a_offset, in_b_offset;
-    uniform uint out_stride, in_a_stride, in_b_stride;
-    
-    void main() {
-        uint idx = gl_GlobalInvocationID.x;
-        if (idx >= size) return;
-        
-        uint out_idx = out_offset + idx * out_stride;
-        uint in_a_idx = in_a_offset + idx * in_a_stride;
-        uint in_b_idx = in_b_offset + idx * in_b_stride;
-        
-        out_buf.data[out_idx] = in_a.data[in_a_idx] + in_b.data[in_b_idx];
-    }
-};
-
-enum MUL_SHADER_SOURCE = q{
-    #version 430
-    layout(local_size_x = 256) in;
-    
-    layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-    layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
-    layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
-    
-    uniform uint size;
-    uniform uint out_offset, in_a_offset, in_b_offset;
-    uniform uint out_stride, in_a_stride, in_b_stride;
-    
-    void main() {
-        uint idx = gl_GlobalInvocationID.x;
-        if (idx >= size) return;
-        
-        uint out_idx = out_offset + idx * out_stride;
-        uint in_a_idx = in_a_offset + idx * in_a_stride;
-        uint in_b_idx = in_b_offset + idx * in_b_stride;
-        
-        out_buf.data[out_idx] = in_a.data[in_a_idx] * in_b.data[in_b_idx];
-    }
-};
-
-enum NEG_SHADER_SOURCE = q{
-    #version 430
-    layout(local_size_x = 256) in;
-    
-    layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-    layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
-    
-    uniform uint size;
-    uniform uint out_offset, in_a_offset;
-    uniform uint out_stride, in_a_stride;
-    
-    void main() {
-        uint idx = gl_GlobalInvocationID.x;
-        if (idx >= size) return;
-        
-        uint out_idx = out_offset + idx * out_stride;
-        uint in_a_idx = in_a_offset + idx * in_a_stride;
-        
-        out_buf.data[out_idx] = -in_a.data[in_a_idx];
-    }
-};
