@@ -21,7 +21,7 @@ class GLBackend : Backend
     private GLuint[size_t] bufferMap;  // BufferID.id -> GL buffer handle
     private size_t nextID = 1;
     
-    // Shader cache: operation string -> compiled shader
+    // Shader cache: cache key -> compiled shader
     private ComputeShader[string] shaderCache;
     
     this()
@@ -36,16 +36,16 @@ class GLBackend : Backend
     }
     
     /**
-     * Get or compile a shader from source.
+     * Get or compile a shader, using a lightweight cache key.
      */
-    private ComputeShader getShader(string shaderSource)
+    private ComputeShader getShader(string cacheKey, lazy string shaderSource)
     {
-        if (shaderSource !in shaderCache)
+        if (cacheKey !in shaderCache)
         {
-            shaderCache[shaderSource] = new ComputeShader(context, shaderSource);
+            shaderCache[cacheKey] = new ComputeShader(context, shaderSource);
         }
         
-        return shaderCache[shaderSource];
+        return shaderCache[cacheKey];
     }
     
     BufferID allocate(size_t bytes)
@@ -162,14 +162,12 @@ class GLBackend : Backend
         foreach (i, input; inputs)
             inputStrides[i] = input.strides.dup;
         
-        string shaderSource = shadegen.generateElementwiseShader(
-            operation,
-            rank,
-            output.strides,
-            inputStrides
-        );
+        // Use lightweight cache key instead of full shader source
+        string cacheKey = format!"elementwise_%s_rank%d_out%(%d%)_in%(%(%d%)%)"(
+            operation, rank, output.strides, inputStrides);
         
-        auto shader = getShader(shaderSource);
+        auto shader = getShader(cacheKey, 
+            shadegen.generateElementwiseShader(operation, rank, output.strides, inputStrides));
         shader.use();
         
         // Bind buffers
@@ -288,9 +286,9 @@ class GLBackend : Backend
             numBatches *= a.dims[i];
         }
         
-        // Generate matmul shader
-        string shaderSource = generateMatmulShader(numBatchDims, M, K, N);
-        auto shader = getShader(shaderSource);
+        // Generate matmul shader with lightweight cache key
+        string cacheKey = format!"matmul_batch%d_M%d_K%d_N%d"(numBatchDims, M, K, N);
+        auto shader = getShader(cacheKey, generateMatmulShader(numBatchDims, M, K, N));
         shader.use();
         
         // Bind buffers
@@ -857,9 +855,9 @@ void main() {
         // Zero output first
         zero(output);
         
-        // Generate reduction shader
-        string shaderSource = generateSumShader(input.dims.length, axis);
-        auto shader = getShader(shaderSource);
+        // Generate reduction shader with lightweight cache key
+        string cacheKey = format!"sum_rank%d_axis%d"(input.dims.length, axis);
+        auto shader = getShader(cacheKey, generateSumShader(input.dims.length, axis));
         shader.use();
         
         // Bind buffers
@@ -917,9 +915,9 @@ void main() {
         negInf[] = -float.infinity;
         upload(output.buffer, cast(const ubyte[])negInf);
         
-        // Generate reduction shader
-        string shaderSource = generateMaxShader(input.dims.length, axis);
-        auto shader = getShader(shaderSource);
+        // Generate reduction shader with lightweight cache key
+        string cacheKey = format!"max_rank%d_axis%d"(input.dims.length, axis);
+        auto shader = getShader(cacheKey, generateMaxShader(input.dims.length, axis));
         shader.use();
         
         // Bind buffers
@@ -972,9 +970,9 @@ void main() {
             }
         }
         
-        // Generate broadcast shader
-        string shaderSource = generateBroadcastShader(output.dims.length, axis);
-        auto shader = getShader(shaderSource);
+        // Generate broadcast shader with lightweight cache key
+        string cacheKey = format!"broadcast_rank%d_axis%d"(output.dims.length, axis);
+        auto shader = getShader(cacheKey, generateBroadcastShader(output.dims.length, axis));
         shader.use();
         
         // Bind buffers
@@ -1020,9 +1018,9 @@ void main() {
         // Zero gradient input first
         zero(gradInput);
         
-        // Generate maxBackward shader
-        string shaderSource = generateMaxBackwardShader(input.dims.length, axis);
-        auto shader = getShader(shaderSource);
+        // Generate maxBackward shader with lightweight cache key
+        string cacheKey = format!"maxBackward_rank%d_axis%d"(input.dims.length, axis);
+        auto shader = getShader(cacheKey, generateMaxBackwardShader(input.dims.length, axis));
         shader.use();
         
         // Bind buffers
