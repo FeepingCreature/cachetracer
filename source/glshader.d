@@ -82,45 +82,39 @@ class ComputeShader
     
     /**
      * Set a uniform integer.
+     * Silently ignores if uniform not found (it may be optimized out by compiler).
      */
     void setUniform(string name, int value)
     {
         GLint location = glGetUniformLocation(program, name.toStringz());
         if (location == -1)
-        {
-            writeln("Warning: Uniform '", name, "' not found");
-            return;
-        }
+            return;  // Uniform not found or optimized out - this is OK
         glUniform1i(location, value);
         context.checkError();
     }
     
     /**
      * Set a uniform unsigned integer.
+     * Silently ignores if uniform not found (it may be optimized out by compiler).
      */
     void setUniform(string name, uint value)
     {
         GLint location = glGetUniformLocation(program, name.toStringz());
         if (location == -1)
-        {
-            writeln("Warning: Uniform '", name, "' not found");
-            return;
-        }
+            return;  // Uniform not found or optimized out - this is OK
         glUniform1ui(location, value);
         context.checkError();
     }
     
     /**
      * Set a uniform float.
+     * Silently ignores if uniform not found (it may be optimized out by compiler).
      */
     void setUniform(string name, float value)
     {
         GLint location = glGetUniformLocation(program, name.toStringz());
         if (location == -1)
-        {
-            writeln("Warning: Uniform '", name, "' not found");
-            return;
-        }
+            return;  // Uniform not found or optimized out - this is OK
         glUniform1f(location, value);
         context.checkError();
     }
