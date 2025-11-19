@@ -169,5 +169,5 @@ unittest
     shader.use();
     shader.dispatch(1);
     
-    writeln("ComputeShader test: Successfully compiled and dispatched shader");
+    // Shader compiled and dispatched successfully - no output needed
 }

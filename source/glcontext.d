@@ -102,17 +102,15 @@ class GLContext
             }
         }
         
-        // OpenGL functions are available via GL_GLEXT_PROTOTYPES
-        // Verify we have the version we need
-        auto versionStr = fromStringz(cast(const char*)glGetString(GL_VERSION));
-        writeln("  OpenGL Version String: ", versionStr);
-        
-        // Print GL info
-        writeln("OpenGL Headless Context Created (EGL):");
-        writeln("  Vendor: ", fromStringz(cast(const char*)glGetString(GL_VENDOR)));
-        writeln("  Renderer: ", fromStringz(cast(const char*)glGetString(GL_RENDERER)));
-        writeln("  Version: ", fromStringz(cast(const char*)glGetString(GL_VERSION)));
-        writeln("  GLSL Version: ", fromStringz(cast(const char*)glGetString(GL_SHADING_LANGUAGE_VERSION)));
+        // Verify OpenGL version (silent unless there's an issue)
+        version(none) {
+            auto versionStr = fromStringz(cast(const char*)glGetString(GL_VERSION));
+            writeln("OpenGL Context Created:");
+            writeln("  Vendor: ", fromStringz(cast(const char*)glGetString(GL_VENDOR)));
+            writeln("  Renderer: ", fromStringz(cast(const char*)glGetString(GL_RENDERER)));
+            writeln("  Version: ", versionStr);
+            writeln("  GLSL Version: ", fromStringz(cast(const char*)glGetString(GL_SHADING_LANGUAGE_VERSION)));
+        }
         
         initialized = true;
     }
@@ -157,5 +155,5 @@ class GLContext
 unittest
 {
     scope ctx = new GLContext();
-    writeln("GLContext test: Successfully created OpenGL 4.3+ headless context via EGL");
+    // Context created successfully - no output needed
 }
