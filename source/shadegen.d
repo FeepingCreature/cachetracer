@@ -64,7 +64,7 @@ string generateIndexDecomposition(size_t rank, string varName = "linear_idx")
  * Generate GLSL code to calculate dimension products needed for index decomposition.
  * 
  * For dims [D0, D1, D2], generates:
- *   uniform uint dim0, dim1, dim2;
+ *   uniform uint dim1, dim2;  // Note: dim0 is not needed for index calculation
  *   const uint dim_product_0 = dim1 * dim2;  // Product of dims after 0
  *   const uint dim_product_1 = dim2;         // Product of dims after 1
  * 
@@ -80,9 +80,9 @@ string generateDimensionProducts(size_t rank)
     
     string code = "";
     
-    // Generate dimension uniforms
+    // Generate dimension uniforms (skip dim0 - it's never used in index calculation)
     code ~= "    // Dimension sizes\n";
-    foreach (dim; 0 .. rank)
+    foreach (dim; 1 .. rank)  // Start from 1, not 0
         code ~= format!"    uniform uint dim%d;\n"(dim);
     
     code ~= "\n    // Dimension products for index calculation\n";
@@ -246,7 +246,6 @@ unittest
     auto code = generateDimensionProducts(2);
     code.dedent.should.be(`
         // Dimension sizes
-        uniform uint dim0;
         uniform uint dim1;
 
         // Dimension products for index calculation
@@ -260,7 +259,6 @@ unittest
     auto code = generateDimensionProducts(3);
     code.dedent.should.be(`
         // Dimension sizes
-        uniform uint dim0;
         uniform uint dim1;
         uniform uint dim2;
 
@@ -311,7 +309,6 @@ layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
 uniform uint size;
 uniform uint out_offset, in_a_offset, in_b_offset;
     // Dimension sizes
-    uniform uint dim0;
     uniform uint dim1;
 
     // Dimension products for index calculation
@@ -352,7 +349,6 @@ layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
 uniform uint size;
 uniform uint out_offset, in_a_offset, in_b_offset;
     // Dimension sizes
-    uniform uint dim0;
     uniform uint dim1;
 
     // Dimension products for index calculation

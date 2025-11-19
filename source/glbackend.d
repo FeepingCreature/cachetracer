@@ -178,11 +178,12 @@ class GLBackend : Backend
         shader.setUniform("out_offset", cast(uint)output.offset);
         
         // Set dimension sizes (only for rank > 1, since 1D doesn't need them)
+        // Note: dim0 is never used in index calculation, so we skip it
         if (rank > 1)
         {
-            foreach (i, dim; output.dims)
+            foreach (i; 1 .. output.dims.length)  // Start from 1, not 0
             {
-                shader.setUniform(format!"dim%d"(i), cast(uint)dim);
+                shader.setUniform(format!"dim%d"(i), cast(uint)output.dims[i]);
             }
         }
         
