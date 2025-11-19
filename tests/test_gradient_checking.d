@@ -126,7 +126,7 @@ static foreach (backendName; ["CPU", "GL"])
     {
         import test_helpers;
         
-        auto backend = createBackendForGradCheck(backendName);
+        scope backend = createBackendForGradCheck(backendName);
     
         // Create simple graph: loss = (a + b)^2
         auto a = TestParam.create(backend, 3);  // [1, 2, 3]
@@ -165,7 +165,7 @@ static foreach (backendName; ["CPU", "GL"])
     {
         import test_helpers;
         
-        auto backend = createBackendForGradCheck(backendName);
+        scope backend = createBackendForGradCheck(backendName);
     
         // Create graph: loss = (a * b)^2
         auto a = TestParam.create(backend, 3);  // [1, 2, 3]
@@ -204,7 +204,7 @@ static foreach (backendName; ["CPU", "GL"])
     {
         import test_helpers;
         
-        auto backend = createBackendForGradCheck(backendName);
+        scope backend = createBackendForGradCheck(backendName);
     
         // Create graph: loss = exp(a)^2
         auto a = TestParam.create(backend, 3, [0.1f, 0.2f, 0.3f]);
@@ -235,7 +235,7 @@ static foreach (backendName; ["CPU", "GL"])
     {
         import test_helpers;
         
-        auto backend = createBackendForGradCheck(backendName);
+        scope backend = createBackendForGradCheck(backendName);
     
         // Create graph: loss = log(a)^2
         auto a = TestParam.create(backend, 3, [1.5f, 2.0f, 2.5f]);
@@ -267,7 +267,7 @@ static foreach (backendName; ["CPU", "GL"])
     {
         import test_helpers;
         
-        auto backend = createBackendForGradCheck(backendName);
+        scope backend = createBackendForGradCheck(backendName);
     
         // Create graph: loss = relu(a)^2
         auto a = TestParam.create(backend, 5, [-2.0f, -0.5f, 0.0f, 0.5f, 2.0f]);
@@ -299,7 +299,7 @@ static foreach (backendName; ["CPU", "GL"])
     {
         import test_helpers;
         
-        auto backend = createBackendForGradCheck(backendName);
+        scope backend = createBackendForGradCheck(backendName);
     
         // Create graph: loss = (a @ b)^2
         // a: 2x3, b: 3x2

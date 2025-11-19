@@ -39,11 +39,19 @@ class ComputeShader
             char[512] infoLog;
             glGetShaderInfoLog(shader, 512, null, infoLog.ptr);
             glDeleteShader(shader);
-            throw new Exception("Compute shader compilation failed:\n" ~ fromStringz(infoLog.ptr).idup);
+            throw new Exception("Compute shader compilation failed:\n" ~ 
+                               fromStringz(infoLog.ptr).idup ~ 
+                               "\n\nShader source:\n" ~ source);
         }
         
         // Create program
         program = glCreateProgram();
+        if (program == 0)
+        {
+            glDeleteShader(shader);
+            throw new Exception("Failed to create shader program");
+        }
+        
         glAttachShader(program, shader);
         glLinkProgram(program);
         
@@ -55,7 +63,9 @@ class ComputeShader
             glGetProgramInfoLog(program, 512, null, infoLog.ptr);
             glDeleteProgram(program);
             glDeleteShader(shader);
-            throw new Exception("Shader program linking failed:\n" ~ fromStringz(infoLog.ptr).idup);
+            throw new Exception("Shader program linking failed:\n" ~ 
+                               fromStringz(infoLog.ptr).idup ~ 
+                               "\n\nShader source:\n" ~ source);
         }
         
         // Clean up shader (no longer needed after linking)
@@ -76,6 +86,10 @@ class ComputeShader
      */
     void use()
     {
+        if (program == 0)
+        {
+            throw new Exception("Cannot use invalid shader program (program == 0)");
+        }
         glUseProgram(program);
         context.checkError();
     }

@@ -43,10 +43,7 @@ static foreach (backendName; ["CPU", "GL"])
         param.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("AddNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -65,10 +62,7 @@ static foreach (backendName; ["CPU", "GL"])
         b.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("MulNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -87,10 +81,7 @@ static foreach (backendName; ["CPU", "GL"])
         b.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("NegNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -107,10 +98,7 @@ static foreach (backendName; ["CPU", "GL"])
         a.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("Non-contiguous tensor operations (transposed) with " ~ backendName ~ " backend")
     unittest
     {
@@ -158,10 +146,7 @@ static foreach (backendName; ["CPU", "GL"])
         backend.free(bBuffer);
         backend.free(outputBuffer);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("ExpNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -181,10 +166,7 @@ static foreach (backendName; ["CPU", "GL"])
         a.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("SubNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -203,10 +185,7 @@ static foreach (backendName; ["CPU", "GL"])
         b.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("DivNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -225,10 +204,7 @@ static foreach (backendName; ["CPU", "GL"])
         b.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("LogNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -248,10 +224,7 @@ static foreach (backendName; ["CPU", "GL"])
         a.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-static foreach (backendName; ["CPU", "GL"])
-{
     @("SqrtNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -273,7 +246,7 @@ static foreach (backendName; ["CPU", "GL"])
 @("ReluNode backward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    scope backend = createBackend("CPU");
     
     // Input with mixed positive/negative values
     auto input = TestParam.create(backend, 5, [-2.0f, -1.0f, 0.0f, 1.0f, 2.0f]);
@@ -308,7 +281,7 @@ unittest
 @("SumNode forward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    scope backend = createBackend("CPU");
     
     // Create 2x3 input: [[1, 2, 3], [4, 5, 6]]
     auto inputBuffer = backend.allocate(6 * float.sizeof);
@@ -333,7 +306,7 @@ unittest
 @("SumNode backward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    scope backend = createBackend("CPU");
     
     // Create 2x3 input
     auto inputBuffer = backend.allocate(6 * float.sizeof);
@@ -364,7 +337,7 @@ unittest
 @("MaxNode forward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    scope backend = createBackend("CPU");
     
     // Create 2x3 input: [[1, 5, 3], [4, 2, 6]]
     auto inputBuffer = backend.allocate(6 * float.sizeof);
@@ -389,7 +362,7 @@ unittest
 @("MaxNode backward pass")
 unittest
 {
-    auto backend = new CPUBackend();
+    scope backend = createBackend("CPU");
     
     // Create 2x3 input: [[1, 5, 3], [4, 2, 6]]
     auto inputBuffer = backend.allocate(6 * float.sizeof);
@@ -462,7 +435,7 @@ static foreach (backendName; ["CPU", "GL"])
 @("MatMulNode batched forward pass - CPU")
 unittest
 {
-    auto backend = new CPUBackend();
+    scope backend = createBackend("CPU");
     
     // Create batched inputs: (2, 3, 4) @ (2, 4, 5) -> (2, 3, 5)
     // Batch 0: [[1,2,3,4], [5,6,7,8], [9,10,11,12]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]

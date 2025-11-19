@@ -28,6 +28,12 @@ class GLBackend : Backend
     {
         context = new GLContext();
     }
+
+    ~this()
+    {
+        import core.memory : GC;
+        if (!GC.inFinalizer) context.__dtor();
+    }
     
     /**
      * Get or compile a shader from source.

@@ -54,7 +54,6 @@ shared static ~this()
 class GLContext
 {
     private EGLContext context;
-    private bool initialized = false;
     
     this()
     {
@@ -88,7 +87,7 @@ class GLContext
                 EGL_NONE
             ];
             
-            context = eglCreateContext(globalDisplay, config, cast(void*)EGL_NO_CONTEXT, contextAttribs.ptr);
+            context = eglCreateContext(globalDisplay, config, EGL_NO_CONTEXT, contextAttribs.ptr);
             if (context is null)
             {
                 throw new Exception("Failed to create EGL context (OpenGL 4.3 Core may not be supported)");
@@ -111,18 +110,13 @@ class GLContext
             writeln("  Version: ", versionStr);
             writeln("  GLSL Version: ", fromStringz(cast(const char*)glGetString(GL_SHADING_LANGUAGE_VERSION)));
         }
-        
-        initialized = true;
     }
     
     ~this()
     {
-        if (initialized)
+        if (context !is null)
         {
-            if (context !is null)
-            {
-                eglDestroyContext(globalDisplay, context);
-            }
+            eglDestroyContext(globalDisplay, context);
         }
     }
     
