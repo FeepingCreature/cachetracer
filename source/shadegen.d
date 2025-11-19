@@ -250,7 +250,7 @@ unittest
         uniform uint dim1;
 
         // Dimension products for index calculation
-        const uint dim_product_0 = dim1;
+        uint dim_product_0 = dim1;
     `.dedent);
 }
 
@@ -265,8 +265,8 @@ unittest
         uniform uint dim2;
 
         // Dimension products for index calculation
-        const uint dim_product_0 = dim1 * dim2;
-        const uint dim_product_1 = dim2;
+        uint dim_product_0 = dim1 * dim2;
+        uint dim_product_1 = dim2;
     `.dedent);
 }
 
