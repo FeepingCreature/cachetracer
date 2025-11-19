@@ -19,15 +19,8 @@ Backend createBackend(string name)
     }
     else if (name == "GL")
     {
-        version(HasOpenGL)
-        {
-            import glbackend;
-            return new GLBackend();
-        }
-        else
-        {
-            return null;  // GL backend not available on this platform
-        }
+        import glbackend;
+        return new GLBackend();
     }
     assert(false, "Unknown backend: " ~ name);
 }
@@ -38,8 +31,6 @@ unittest
     static foreach (backendName; ["CPU", "GL"])
     {{
         auto backend = createBackend(backendName);
-        if (backend is null) return;  // Skip if backend unavailable
-        
         writeln("Testing ParameterNode forward pass with ", backendName, " backend");
     auto param = TestParam.create(backend, 10, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f]);
     auto output = TestOutput.create(backend, 10);
@@ -61,8 +52,6 @@ unittest
     static foreach (backendName; ["CPU", "GL"])
     {{
         auto backend = createBackend(backendName);
-        if (backend is null) return;
-        
         writeln("Testing AddNode forward pass with ", backendName, " backend");
     auto a = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     auto b = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
@@ -86,8 +75,6 @@ unittest
     static foreach (backendName; ["CPU", "GL"])
     {{
         auto backend = createBackend(backendName);
-        if (backend is null) return;
-        
         writeln("Testing MulNode forward pass with ", backendName, " backend");
     auto a = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
     auto b = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
@@ -111,8 +98,6 @@ unittest
     static foreach (backendName; ["CPU", "GL"])
     {{
         auto backend = createBackend(backendName);
-        if (backend is null) return;
-        
         writeln("Testing NegNode forward pass with ", backendName, " backend");
     auto a = TestParam.create(backend, 5, [1.0f, -2.0f, 3.0f, -4.0f, 5.0f]);
     auto output = TestOutput.create(backend, 5);

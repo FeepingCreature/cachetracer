@@ -151,26 +151,23 @@ class ComputeShader
     }
 }
 
-version(HasOpenGL)
+@("ComputeShader basic test")
+unittest
 {
-    @("ComputeShader basic test")
-    unittest
-    {
-        auto ctx = new GLContext();
-        
-        // Simple compute shader that does nothing
-        string source = q{
-            #version 430
-            layout(local_size_x = 1) in;
-            void main() {
-                // Do nothing
-            }
-        };
-        
-        auto shader = new ComputeShader(ctx, source);
-        shader.use();
-        shader.dispatch(1);
-        
-        writeln("ComputeShader test: Successfully compiled and dispatched shader");
-    }
+    auto ctx = new GLContext();
+    
+    // Simple compute shader that does nothing
+    string source = q{
+        #version 430
+        layout(local_size_x = 1) in;
+        void main() {
+            // Do nothing
+        }
+    };
+    
+    auto shader = new ComputeShader(ctx, source);
+    shader.use();
+    shader.dispatch(1);
+    
+    writeln("ComputeShader test: Successfully compiled and dispatched shader");
 }

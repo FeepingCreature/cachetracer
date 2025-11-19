@@ -8,7 +8,7 @@
     "sourcePaths": ["source"],
     "importPaths": ["source"],
     "libs": ["GL", "EGL"],
-    "versions": ["GL_43", "HasOpenGL"],
+    "versions": ["GL_43"],
     "dependencies": {
         "dshould": "*",
         "unit-threaded": "*"
