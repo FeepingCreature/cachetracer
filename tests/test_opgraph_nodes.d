@@ -25,13 +25,12 @@ Backend createBackend(string name)
     assert(false, "Unknown backend: " ~ name);
 }
 
-@("ParameterNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("ParameterNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing ParameterNode forward pass with ", backendName, " backend");
         auto param = TestParam.create(backend, 10, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f]);
         auto output = TestOutput.create(backend, 10);
         
@@ -43,16 +42,15 @@ unittest
         
         param.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("AddNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("AddNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing AddNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
         auto b = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
         auto output = TestOutput.create(backend, 5);
@@ -66,16 +64,15 @@ unittest
         a.cleanup(backend);
         b.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("MulNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("MulNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing MulNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
         auto b = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
         auto output = TestOutput.create(backend, 5);
@@ -89,16 +86,15 @@ unittest
         a.cleanup(backend);
         b.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("NegNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("NegNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing NegNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 5, [1.0f, -2.0f, 3.0f, -4.0f, 5.0f]);
         auto output = TestOutput.create(backend, 5);
         
@@ -110,16 +106,15 @@ unittest
         
         a.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("Non-contiguous tensor operations (transposed)")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("Non-contiguous tensor operations (transposed) with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing non-contiguous (transposed) tensors with ", backendName, " backend");
         
         // Create a 2x3 matrix: [[1, 2, 3], [4, 5, 6]]
         auto aBuffer = backend.allocate(6 * float.sizeof);
@@ -162,16 +157,15 @@ unittest
         backend.free(aBuffer);
         backend.free(bBuffer);
         backend.free(outputBuffer);
-    }}
+    }
 }
 
-@("ExpNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("ExpNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing ExpNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 3, [0.0f, 1.0f, 2.0f]);
         auto output = TestOutput.create(backend, 3);
         
@@ -186,16 +180,15 @@ unittest
         
         a.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("SubNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("SubNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing SubNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
         auto b = TestParam.create(backend, 5, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
         auto output = TestOutput.create(backend, 5);
@@ -209,16 +202,15 @@ unittest
         a.cleanup(backend);
         b.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("DivNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("DivNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing DivNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 5, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f]);
         auto b = TestParam.create(backend, 5, [2.0f, 4.0f, 5.0f, 8.0f, 10.0f]);
         auto output = TestOutput.create(backend, 5);
@@ -232,16 +224,15 @@ unittest
         a.cleanup(backend);
         b.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("LogNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("LogNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing LogNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 3, [1.0f, 2.718281828f, 7.389056099f]);
         auto output = TestOutput.create(backend, 3);
         
@@ -256,16 +247,15 @@ unittest
         
         a.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
-@("SqrtNode forward pass")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    static foreach (backendName; ["CPU", "GL"])
-    {{
+    @("SqrtNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
         scope backend = createBackend(backendName);
-        writeln("Testing SqrtNode forward pass with ", backendName, " backend");
         auto a = TestParam.create(backend, 4, [1.0f, 4.0f, 9.0f, 16.0f]);
         auto output = TestOutput.create(backend, 4);
         
@@ -277,7 +267,7 @@ unittest
         
         a.cleanup(backend);
         output.cleanup(backend);
-    }}
+    }
 }
 
 @("ReluNode backward pass")
