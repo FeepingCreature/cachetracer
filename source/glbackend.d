@@ -177,10 +177,13 @@ class GLBackend : Backend
         shader.setUniform("size", cast(uint)output.totalSize());
         shader.setUniform("out_offset", cast(uint)output.offset);
         
-        // Set dimension sizes (for index decomposition)
-        foreach (i, dim; output.dims)
+        // Set dimension sizes (only for rank > 1, since 1D doesn't need them)
+        if (rank > 1)
         {
-            shader.setUniform(format!"dim%d"(i), cast(uint)dim);
+            foreach (i, dim; output.dims)
+            {
+                shader.setUniform(format!"dim%d"(i), cast(uint)dim);
+            }
         }
         
         // Set input offsets
