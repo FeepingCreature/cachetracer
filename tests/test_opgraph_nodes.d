@@ -113,6 +113,58 @@ unittest
     }}
 }
 
+@("Non-contiguous tensor operations (transposed)")
+unittest
+{
+    static foreach (backendName; ["CPU", "GL"])
+    {{
+        scope backend = createBackend(backendName);
+        writeln("Testing non-contiguous (transposed) tensors with ", backendName, " backend");
+        
+        // Create a 2x3 matrix: [[1, 2, 3], [4, 5, 6]]
+        auto aBuffer = backend.allocate(6 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+        
+        // Transpose to get 3x2: [[1, 4], [2, 5], [3, 6]]
+        auto aT = backend.permute(aView, [1, 0]);
+        // aT now has dims [3, 2] and strides [1, 3] (non-contiguous!)
+        
+        assert(!aT.isContiguous(), "Transposed tensor should not be contiguous");
+        assert(aT.strides == [1, 3], "Transposed strides should be [1, 3]");
+        
+        // Create another 3x2 matrix (contiguous): [[10, 20], [30, 40], [50, 60]]
+        auto bBuffer = backend.allocate(6 * float.sizeof);
+        auto bView = TensorView(bBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f]);
+        
+        assert(bView.isContiguous(), "b should be contiguous");
+        
+        // Add: aT + b
+        // aT = [[1, 4], [2, 5], [3, 6]]
+        // b  = [[10, 20], [30, 40], [50, 60]]
+        // Expected: [[11, 24], [32, 45], [53, 66]]
+        auto outputBuffer = backend.allocate(6 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        
+        backend.add(outputView, aT, bView);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 6 * float.sizeof);
+        
+        // Result should be in row-major order: [11, 24, 32, 45, 53, 66]
+        result[0].should.be.approximately(11.0f, error=1e-5);
+        result[1].should.be.approximately(24.0f, error=1e-5);
+        result[2].should.be.approximately(32.0f, error=1e-5);
+        result[3].should.be.approximately(45.0f, error=1e-5);
+        result[4].should.be.approximately(53.0f, error=1e-5);
+        result[5].should.be.approximately(66.0f, error=1e-5);
+        
+        backend.free(aBuffer);
+        backend.free(bBuffer);
+        backend.free(outputBuffer);
+    }}
+}
+
 @("ExpNode forward pass")
 unittest
 {
