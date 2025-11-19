@@ -197,53 +197,53 @@ class GLBackend : Backend
     // Unary operations
     void neg(TensorView output, TensorView input)
     {
-        dispatchElementwise("-a", output, [input]);
+        dispatchElementwise("-in_a.data[in_a_idx]", output, [input]);
     }
     
     void exp(TensorView output, TensorView input)
     {
-        dispatchElementwise("exp(a)", output, [input]);
+        dispatchElementwise("exp(in_a.data[in_a_idx])", output, [input]);
     }
     
     void log(TensorView output, TensorView input)
     {
-        dispatchElementwise("log(a)", output, [input]);
+        dispatchElementwise("log(in_a.data[in_a_idx])", output, [input]);
     }
     
     void relu(TensorView output, TensorView input)
     {
-        dispatchElementwise("max(0.0, a)", output, [input]);
+        dispatchElementwise("max(0.0, in_a.data[in_a_idx])", output, [input]);
     }
     
     void sqrt(TensorView output, TensorView input)
     {
-        dispatchElementwise("sqrt(a)", output, [input]);
+        dispatchElementwise("sqrt(in_a.data[in_a_idx])", output, [input]);
     }
     
     // Binary operations
     void add(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise("a + b", output, [a, b]);
+        dispatchElementwise("in_a.data[in_a_idx] + in_b.data[in_b_idx]", output, [a, b]);
     }
     
     void mul(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise("a * b", output, [a, b]);
+        dispatchElementwise("in_a.data[in_a_idx] * in_b.data[in_b_idx]", output, [a, b]);
     }
     
     void sub(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise("a - b", output, [a, b]);
+        dispatchElementwise("in_a.data[in_a_idx] - in_b.data[in_b_idx]", output, [a, b]);
     }
     
     void div(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise("a / b", output, [a, b]);
+        dispatchElementwise("in_a.data[in_a_idx] / in_b.data[in_b_idx]", output, [a, b]);
     }
     
     void mulMask(TensorView output, TensorView a, TensorView b)
     {
-        dispatchElementwise("a * (b > 0.0 ? 1.0 : 0.0)", output, [a, b]);
+        dispatchElementwise("in_a.data[in_a_idx] * (in_b.data[in_b_idx] > 0.0 ? 1.0 : 0.0)", output, [a, b]);
     }
     
     // Matrix operations

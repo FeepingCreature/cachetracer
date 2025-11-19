@@ -166,13 +166,13 @@ string generateElementwiseShader(
     {
         char upperLetter = cast(char)('A' + i);  // Uppercase for buffer name (InputA, InputB, etc.)
         char lowerLetter = cast(char)('a' + i);  // Lowercase for variable name (in_a, in_b, etc.)
-        bufferDecls ~= format!"    layout(std430, binding = %d) buffer Input%c { float data[]; } in_%c;\n"(
+        bufferDecls ~= format!"layout(std430, binding = %d) buffer Input%c { float data[]; } in_%c;\n"(
             i + 1, upperLetter, lowerLetter);
     }
     
     // Generate uniform declarations
     string uniforms = "uniform uint size;\n";
-    uniforms ~= "    uniform uint out_offset";
+    uniforms ~= "uniform uint out_offset";
     foreach (i; 0 .. inputStrides.length)
     {
         char letter = cast(char)('a' + i);
@@ -199,12 +199,11 @@ string generateElementwiseShader(
 layout(local_size_x = 256) in;
 
 %s
-%s
+%s%s
 void main() {
     uint linear_idx = gl_GlobalInvocationID.x;
     if (linear_idx >= size) return;
 
-%s
 %s
 %s
     out_buf.data[out_idx] = %s;
