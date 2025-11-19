@@ -249,7 +249,184 @@ class GLBackend : Backend
     // Matrix operations
     void matmul(TensorView output, TensorView a, TensorView b)
     {
-        assert(false, "matmul not implemented yet");
+        import gl;
+        
+        assert(output.buffer.id in bufferMap);
+        assert(a.buffer.id in bufferMap);
+        assert(b.buffer.id in bufferMap);
+        assert(a.dims.length >= 2, "matmul requires at least 2D tensors");
+        assert(b.dims.length >= 2, "matmul requires at least 2D tensors");
+        assert(output.dims.length >= 2, "matmul output must be at least 2D");
+        
+        // Get matrix dimensions (last 2 dimensions)
+        size_t M = a.dims[$ - 2];
+        size_t K = a.dims[$ - 1];
+        size_t N = b.dims[$ - 1];
+        
+        assert(b.dims[$ - 2] == K, "Inner dimensions must match");
+        assert(output.dims[$ - 2] == M, "Output rows must match a rows");
+        assert(output.dims[$ - 1] == N, "Output cols must match b cols");
+        
+        // Calculate number of batches
+        size_t numBatchDims = a.dims.length - 2;
+        size_t numBatches = 1;
+        foreach (i; 0 .. numBatchDims)
+        {
+            assert(a.dims[i] == b.dims[i], "Batch dimensions must match");
+            assert(output.dims[i] == a.dims[i], "Output batch dimensions must match");
+            numBatches *= a.dims[i];
+        }
+        
+        // Generate matmul shader
+        string shaderSource = generateMatmulShader(numBatchDims, M, K, N);
+        auto shader = getShader(shaderSource);
+        shader.use();
+        
+        // Bind buffers
+        shader.bindSSBO(0, bufferMap[output.buffer.id]);
+        shader.bindSSBO(1, bufferMap[a.buffer.id]);
+        shader.bindSSBO(2, bufferMap[b.buffer.id]);
+        
+        // Set uniforms
+        shader.setUniform("M", cast(uint)M);
+        shader.setUniform("K", cast(uint)K);
+        shader.setUniform("N", cast(uint)N);
+        shader.setUniform("num_batches", cast(uint)numBatches);
+        shader.setUniform("out_offset", cast(uint)output.offset);
+        shader.setUniform("a_offset", cast(uint)a.offset);
+        shader.setUniform("b_offset", cast(uint)b.offset);
+        
+        // Set batch dimensions
+        foreach (i; 0 .. numBatchDims)
+        {
+            shader.setUniform(format!"batch_dim%d"(i), cast(uint)a.dims[i]);
+        }
+        
+        // Set strides
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_stride%d"(i), cast(uint)output.strides[i]);
+        }
+        foreach (i; 0 .. a.dims.length)
+        {
+            shader.setUniform(format!"a_stride%d"(i), cast(uint)a.strides[i]);
+        }
+        foreach (i; 0 .. b.dims.length)
+        {
+            shader.setUniform(format!"b_stride%d"(i), cast(uint)b.strides[i]);
+        }
+        
+        // Dispatch: one thread per output element
+        const totalOutputElements = output.totalSize();
+        const numWorkGroups = (totalOutputElements + 255) / 256;
+        shader.dispatch(cast(uint)numWorkGroups);
+    }
+    
+    /**
+     * Generate GLSL shader for batched matrix multiplication.
+     */
+    private string generateMatmulShader(size_t numBatchDims, size_t M, size_t K, size_t N)
+    {
+        // Generate batch dimension uniforms
+        string batchDimUniforms = "";
+        foreach (i; 0 .. numBatchDims)
+        {
+            batchDimUniforms ~= format!"uniform uint batch_dim%d;\n"(i);
+        }
+        
+        // Generate stride uniforms
+        string strideUniforms = "";
+        size_t totalDims = numBatchDims + 2;
+        foreach (i; 0 .. totalDims)
+        {
+            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. totalDims)
+        {
+            strideUniforms ~= format!"uniform uint a_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. totalDims)
+        {
+            strideUniforms ~= format!"uniform uint b_stride%d;\n"(i);
+        }
+        
+        // Generate batch index calculation
+        string batchIndexCalc = "";
+        if (numBatchDims > 0)
+        {
+            batchIndexCalc = "    // Calculate batch indices\n";
+            batchIndexCalc ~= "    uint batch_idx = linear_idx / (M * N);\n";
+            batchIndexCalc ~= "    uint batch_indices[" ~ numBatchDims.to!string ~ "];\n";
+            batchIndexCalc ~= "    uint temp = batch_idx;\n";
+            
+            foreach_reverse (i; 0 .. numBatchDims)
+            {
+                batchIndexCalc ~= format!"    batch_indices[%d] = temp %% batch_dim%d;\n"(i, i);
+                batchIndexCalc ~= format!"    temp /= batch_dim%d;\n"(i);
+            }
+            
+            // Calculate batch offsets
+            batchIndexCalc ~= "\n    // Calculate batch offsets\n";
+            batchIndexCalc ~= "    uint a_batch_offset = a_offset;\n";
+            batchIndexCalc ~= "    uint b_batch_offset = b_offset;\n";
+            batchIndexCalc ~= "    uint out_batch_offset = out_offset;\n";
+            
+            foreach (i; 0 .. numBatchDims)
+            {
+                batchIndexCalc ~= format!"    a_batch_offset += batch_indices[%d] * a_stride%d;\n"(i, i);
+                batchIndexCalc ~= format!"    b_batch_offset += batch_indices[%d] * b_stride%d;\n"(i, i);
+                batchIndexCalc ~= format!"    out_batch_offset += batch_indices[%d] * out_stride%d;\n"(i, i);
+            }
+        }
+        else
+        {
+            batchIndexCalc = "    uint a_batch_offset = a_offset;\n";
+            batchIndexCalc ~= "    uint b_batch_offset = b_offset;\n";
+            batchIndexCalc ~= "    uint out_batch_offset = out_offset;\n";
+        }
+        
+        // Matrix stride indices (last 2 dimensions)
+        size_t aRowStride = numBatchDims;
+        size_t aColStride = numBatchDims + 1;
+        size_t bRowStride = numBatchDims;
+        size_t bColStride = numBatchDims + 1;
+        size_t outRowStride = numBatchDims;
+        size_t outColStride = numBatchDims + 1;
+        
+        return format!q{#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
+layout(std430, binding = 2) buffer InputB { float data[]; } b_buf;
+
+uniform uint M, K, N;
+uniform uint num_batches;
+uniform uint out_offset, a_offset, b_offset;
+%s%s
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    uint total_elements = num_batches * M * N;
+    if (linear_idx >= total_elements) return;
+
+%s
+    // Calculate matrix position within batch
+    uint matrix_idx = linear_idx %% (M * N);
+    uint i = matrix_idx / N;  // Row in output
+    uint j = matrix_idx %% N;  // Col in output
+    
+    // Compute dot product: sum over k of a[i,k] * b[k,j]
+    float sum = 0.0;
+    for (uint k = 0; k < K; k++) {
+        uint a_idx = a_batch_offset + i * a_stride%d + k * a_stride%d;
+        uint b_idx = b_batch_offset + k * b_stride%d + j * b_stride%d;
+        sum += a_buf.data[a_idx] * b_buf.data[b_idx];
+    }
+    
+    uint out_idx = out_batch_offset + i * out_stride%d + j * out_stride%d;
+    out_buf.data[out_idx] = sum;
+}}(batchDimUniforms, strideUniforms, batchIndexCalc, 
+   aRowStride, aColStride, bRowStride, bColStride, outRowStride, outColStride);
     }
     
     // Reduce operations

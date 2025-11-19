@@ -424,7 +424,7 @@ unittest
     backend.free(gradInputBuffer);
 }
 
-@("MatMulNode batched forward pass")
+@("MatMulNode batched forward pass - CPU")
 unittest
 {
     auto backend = new CPUBackend();
