@@ -154,7 +154,7 @@ class ComputeShader
 @("ComputeShader basic test")
 unittest
 {
-    auto ctx = new GLContext();
+    scope ctx = new GLContext();
     
     // Simple compute shader that does nothing
     string source = q{
@@ -165,7 +165,7 @@ unittest
         }
     };
     
-    auto shader = new ComputeShader(ctx, source);
+    scope shader = new ComputeShader(ctx, source);
     shader.use();
     shader.dispatch(1);
     
