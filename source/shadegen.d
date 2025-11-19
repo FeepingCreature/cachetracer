@@ -90,7 +90,7 @@ string generateDimensionProducts(size_t rank)
     // Generate products for each dimension (except last)
     foreach (dim; 0 .. rank - 1)
     {
-        code ~= format!"    const uint dim_product_%d = "(dim);
+        code ~= format!"    uint dim_product_%d = "(dim);
         
         // Product of all dimensions after this one
         bool first = true;
@@ -301,37 +301,35 @@ unittest
         [[3, 1], [3, 1]]);
     
     shader.should.equal(`
-        #version 430
-        layout(local_size_x = 256) in;
+#version 430
+layout(local_size_x = 256) in;
 
-        layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-            layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
-            layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
+layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
 
-        uniform uint size;
-            uniform uint out_offset, in_a_offset, in_b_offset;
+uniform uint size;
+uniform uint out_offset, in_a_offset, in_b_offset;
+    // Dimension sizes
+    uniform uint dim0;
+    uniform uint dim1;
 
-        void main() {
-            uint linear_idx = gl_GlobalInvocationID.x;
-            if (linear_idx >= size) return;
+    // Dimension products for index calculation
+    uint dim_product_0 = dim1;
 
-            // Dimension sizes
-            uniform uint dim0;
-            uniform uint dim1;
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    if (linear_idx >= size) return;
 
-            // Dimension products for index calculation
-            const uint dim_product_0 = dim1;
+    uint idx0 = linear_idx / dim_product_0;
+    uint idx1 = linear_idx % dim1;
 
-            uint idx0 = linear_idx / dim_product_0;
-            uint idx1 = linear_idx % dim1;
+    uint out_idx = out_offset + idx0 * 3 + idx1 * 1;
+    uint in_a_idx = in_a_offset + idx0 * 3 + idx1 * 1;
+    uint in_b_idx = in_b_offset + idx0 * 3 + idx1 * 1;
 
-            uint out_idx = out_offset + idx0 * 3 + idx1 * 1;
-            uint in_a_idx = in_a_offset + idx0 * 3 + idx1 * 1;
-            uint in_b_idx = in_b_offset + idx0 * 3 + idx1 * 1;
-
-            out_buf.data[out_idx] = in_a.data[in_a_idx] + in_b.data[in_b_idx];
-        }
-    `.dedent);
+    out_buf.data[out_idx] = in_a.data[in_a_idx] + in_b.data[in_b_idx];
+}`.dedent);
 }
 
 @("generateElementwiseShader - 2D add transposed")
@@ -344,37 +342,35 @@ unittest
         [[1, 3], [3, 1]]);
     
     shader.should.equal(`
-        #version 430
-        layout(local_size_x = 256) in;
+#version 430
+layout(local_size_x = 256) in;
 
-        layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-            layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
-            layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
+layout(std430, binding = 2) buffer InputB { float data[]; } in_b;
 
-        uniform uint size;
-            uniform uint out_offset, in_a_offset, in_b_offset;
+uniform uint size;
+uniform uint out_offset, in_a_offset, in_b_offset;
+    // Dimension sizes
+    uniform uint dim0;
+    uniform uint dim1;
 
-        void main() {
-            uint linear_idx = gl_GlobalInvocationID.x;
-            if (linear_idx >= size) return;
+    // Dimension products for index calculation
+    uint dim_product_0 = dim1;
 
-            // Dimension sizes
-            uniform uint dim0;
-            uniform uint dim1;
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    if (linear_idx >= size) return;
 
-            // Dimension products for index calculation
-            const uint dim_product_0 = dim1;
+    uint idx0 = linear_idx / dim_product_0;
+    uint idx1 = linear_idx % dim1;
 
-            uint idx0 = linear_idx / dim_product_0;
-            uint idx1 = linear_idx % dim1;
+    uint out_idx = out_offset + idx0 * 1 + idx1 * 3;
+    uint in_a_idx = in_a_offset + idx0 * 1 + idx1 * 3;
+    uint in_b_idx = in_b_offset + idx0 * 3 + idx1 * 1;
 
-            uint out_idx = out_offset + idx0 * 1 + idx1 * 3;
-            uint in_a_idx = in_a_offset + idx0 * 1 + idx1 * 3;
-            uint in_b_idx = in_b_offset + idx0 * 3 + idx1 * 1;
-
-            out_buf.data[out_idx] = in_a.data[in_a_idx] + in_b.data[in_b_idx];
-        }`
-    .dedent);
+    out_buf.data[out_idx] = in_a.data[in_a_idx] + in_b.data[in_b_idx];
+}`.dedent);
 }
 
 @("generateElementwiseShader - 1D unary")
@@ -387,27 +383,26 @@ unittest
         [[1]]);
     
     shader.should.equal(`
-        #version 430
-        layout(local_size_x = 256) in;
+#version 430
+layout(local_size_x = 256) in;
 
-        layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-            layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer InputA { float data[]; } in_a;
 
-        uniform uint size;
-            uniform uint out_offset, in_a_offset;
+uniform uint size;
+uniform uint out_offset, in_a_offset;
 
-        void main() {
-            uint linear_idx = gl_GlobalInvocationID.x;
-            if (linear_idx >= size) return;
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    if (linear_idx >= size) return;
 
+    uint idx0 = linear_idx;
 
-            uint idx0 = linear_idx;
+    uint out_idx = out_offset + idx0 * 1;
+    uint in_a_idx = in_a_offset + idx0 * 1;
 
-            uint out_idx = out_offset + idx0 * 1;
-            uint in_a_idx = in_a_offset + idx0 * 1;
-
-            out_buf.data[out_idx] = -in_a.data[in_a_idx];
-        }`.dedent);
+    out_buf.data[out_idx] = -in_a.data[in_a_idx];
+}`.dedent);
 }
 
 string dedent(string text)
