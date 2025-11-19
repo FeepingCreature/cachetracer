@@ -10,60 +10,6 @@ import glshader;
 import std.format;
 import std.stdio;
 
-/**
- * Generate element-wise operation shader source.
- * 
- * Params:
- *   operation = GLSL expression (e.g., "a + b", "-a", "exp(a)")
- *   numInputs = Number of input buffers (1 for unary, 2 for binary)
- */
-private string generateElementwiseShader(string operation, size_t numInputs)
-{
-    string bufferDecls = "layout(std430, binding = 0) buffer Output { float data[]; } out_buf;\n";
-    string uniforms = "uniform uint size;\n    uniform uint out_offset";
-    string uniformDecls = "out_stride";
-    
-    foreach (i; 0 .. numInputs)
-    {
-        char letter = cast(char)('a' + i);
-        bufferDecls ~= format!"    layout(std430, binding = %d) buffer Input%c { float data[]; } in_%c;\n"(
-            i + 1, letter, letter);
-        uniforms ~= format!", in_%c_offset"(letter);
-        uniformDecls ~= format!", in_%c_stride"(letter);
-    }
-    uniforms ~= ";\n    uniform uint " ~ uniformDecls ~ ";\n";
-    
-    // Build index calculations
-    string indexCalcs = "uint out_idx = out_offset + idx * out_stride;\n";
-    foreach (i; 0 .. numInputs)
-    {
-        char letter = cast(char)('a' + i);
-        indexCalcs ~= format!"        uint in_%c_idx = in_%c_offset + idx * in_%c_stride;\n"(
-            letter, letter, letter);
-    }
-    
-    // Build operation expression
-    string expr = operation;
-    foreach (i; 0 .. numInputs)
-    {
-        char letter = cast(char)('a' + i);
-        import std.array : replace;
-        expr = expr.replace([letter], format!"in_%c.data[in_%c_idx]"(letter, letter));
-    }
-    
-    return format!q{#version 430
-    layout(local_size_x = 256) in;
-    
-    %s
-    %s
-    void main() {
-        uint idx = gl_GlobalInvocationID.x;
-        if (idx >= size) return;
-        
-        %s
-        out_buf.data[out_idx] = %s;
-    }}(bufferDecls, uniforms, indexCalcs, expr);
-}
 
 /**
  * OpenGL backend using compute shaders.
@@ -83,19 +29,16 @@ class GLBackend : Backend
     }
     
     /**
-     * Get or compile a shader for the given operation.
+     * Get or compile a shader from source.
      */
-    private ComputeShader getShader(string operation, size_t numInputs)
+    private ComputeShader getShader(string shaderSource)
     {
-        string key = format!"%s_%d"(operation, numInputs);
-        
-        if (key !in shaderCache)
+        if (shaderSource !in shaderCache)
         {
-            string source = generateElementwiseShader(operation, numInputs);
-            shaderCache[key] = new ComputeShader(context, source);
+            shaderCache[shaderSource] = new ComputeShader(context, shaderSource);
         }
         
-        return shaderCache[key];
+        return shaderCache[shaderSource];
     }
     
     BufferID allocate(size_t bytes)
@@ -200,11 +143,26 @@ class GLBackend : Backend
         TensorView output,
         TensorView[] inputs)
     {
+        import shadegen;
+        
         assert(output.buffer.id in bufferMap);
         foreach (input; inputs)
             assert(input.buffer.id in bufferMap);
         
-        auto shader = getShader(operation, inputs.length);
+        // Generate shader using proper multi-dimensional indexing
+        size_t rank = output.dims.length;
+        size_t[][] inputStrides = new size_t[][inputs.length];
+        foreach (i, input; inputs)
+            inputStrides[i] = input.strides.dup;
+        
+        string shaderSource = shadegen.generateElementwiseShader(
+            operation,
+            rank,
+            output.strides,
+            inputStrides
+        );
+        
+        auto shader = getShader(shaderSource);
         shader.use();
         
         // Bind buffers
@@ -218,21 +176,22 @@ class GLBackend : Backend
         shader.setUniform("size", cast(uint)output.totalSize());
         shader.setUniform("out_offset", cast(uint)output.offset);
         
-        // For now, assume 1D or contiguous - just use last stride
-        uint outStride = output.strides.length > 0 ? cast(uint)output.strides[$ - 1] : 1;
-        shader.setUniform("out_stride", outStride);
+        // Set dimension sizes (for index decomposition)
+        foreach (i, dim; output.dims)
+        {
+            shader.setUniform(format!"dim%d"(i), cast(uint)dim);
+        }
         
+        // Set input offsets
         foreach (i, input; inputs)
         {
             char letter = cast(char)('a' + i);
             shader.setUniform(format!"in_%c_offset"(letter), cast(uint)input.offset);
-            uint inStride = input.strides.length > 0 ? cast(uint)input.strides[$ - 1] : 1;
-            shader.setUniform(format!"in_%c_stride"(letter), inStride);
         }
         
         // Dispatch with 256 threads per workgroup
         const numWorkGroups = (output.totalSize() + 255) / 256;
-        shader.dispatch(cast(uint) numWorkGroups);
+        shader.dispatch(cast(uint)numWorkGroups);
     }
     
     // Unary operations
