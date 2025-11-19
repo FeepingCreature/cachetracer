@@ -27,64 +27,68 @@ class GLContext
     
     this()
     {
-        // Get default display
-        display = eglGetDisplay(cast(void*)EGL_DEFAULT_DISPLAY);
-        if (display is null)
+        // Serialize EGL initialization to avoid driver race conditions
+        synchronized
         {
-            throw new Exception("Failed to get EGL display");
-        }
-        
-        // Initialize EGL
-        EGLint major, minor;
-        if (!eglInitialize(display, &major, &minor))
-        {
-            throw new Exception("Failed to initialize EGL");
-        }
-        
-        writeln("EGL initialized: ", major, ".", minor);
-        
-        // Choose config for OpenGL (not ES)
-        EGLint[3] configAttribs = [
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-            EGL_NONE
-        ];
-        
-        EGLConfig config;
-        EGLint numConfigs;
-        if (!eglChooseConfig(display, configAttribs.ptr, &config, 1, &numConfigs) || numConfigs == 0)
-        {
-            eglTerminate(display);
-            throw new Exception("Failed to choose EGL config");
-        }
-        
-        // Bind OpenGL API (not ES)
-        if (!eglBindAPI(EGL_OPENGL_API))
-        {
-            eglTerminate(display);
-            throw new Exception("Failed to bind OpenGL API");
-        }
-        
-        // Create OpenGL 4.3 Core context
-        EGLint[7] contextAttribs = [
-            EGL_CONTEXT_MAJOR_VERSION, 4,
-            EGL_CONTEXT_MINOR_VERSION, 3,
-            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
-            EGL_NONE
-        ];
-        
-        context = eglCreateContext(display, config, cast(void*)EGL_NO_CONTEXT, contextAttribs.ptr);
-        if (context is null)
-        {
-            eglTerminate(display);
-            throw new Exception("Failed to create EGL context (OpenGL 4.3 Core may not be supported)");
-        }
-        
-        // Make context current (no surface needed for compute!)
-        if (!eglMakeCurrent(display, cast(void*)EGL_NO_SURFACE, cast(void*)EGL_NO_SURFACE, context))
-        {
-            eglDestroyContext(display, context);
-            eglTerminate(display);
-            throw new Exception("Failed to make EGL context current");
+            // Get default display
+            display = eglGetDisplay(cast(void*)EGL_DEFAULT_DISPLAY);
+            if (display is null)
+            {
+                throw new Exception("Failed to get EGL display");
+            }
+            
+            // Initialize EGL
+            EGLint major, minor;
+            if (!eglInitialize(display, &major, &minor))
+            {
+                throw new Exception("Failed to initialize EGL");
+            }
+            
+            writeln("EGL initialized: ", major, ".", minor);
+            
+            // Choose config for OpenGL (not ES)
+            EGLint[3] configAttribs = [
+                EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+                EGL_NONE
+            ];
+            
+            EGLConfig config;
+            EGLint numConfigs;
+            if (!eglChooseConfig(display, configAttribs.ptr, &config, 1, &numConfigs) || numConfigs == 0)
+            {
+                eglTerminate(display);
+                throw new Exception("Failed to choose EGL config");
+            }
+            
+            // Bind OpenGL API (not ES)
+            if (!eglBindAPI(EGL_OPENGL_API))
+            {
+                eglTerminate(display);
+                throw new Exception("Failed to bind OpenGL API");
+            }
+            
+            // Create OpenGL 4.3 Core context
+            EGLint[7] contextAttribs = [
+                EGL_CONTEXT_MAJOR_VERSION, 4,
+                EGL_CONTEXT_MINOR_VERSION, 3,
+                EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                EGL_NONE
+            ];
+            
+            context = eglCreateContext(display, config, cast(void*)EGL_NO_CONTEXT, contextAttribs.ptr);
+            if (context is null)
+            {
+                eglTerminate(display);
+                throw new Exception("Failed to create EGL context (OpenGL 4.3 Core may not be supported)");
+            }
+            
+            // Make context current (no surface needed for compute!)
+            if (!eglMakeCurrent(display, cast(void*)EGL_NO_SURFACE, cast(void*)EGL_NO_SURFACE, context))
+            {
+                eglDestroyContext(display, context);
+                eglTerminate(display);
+                throw new Exception("Failed to make EGL context current");
+            }
         }
         
         // OpenGL functions are available via GL_GLEXT_PROTOTYPES
