@@ -7,6 +7,7 @@ import backend;
 import gl;
 import glcontext;
 import glshader;
+import std.conv;
 import std.format;
 import std.stdio;
 

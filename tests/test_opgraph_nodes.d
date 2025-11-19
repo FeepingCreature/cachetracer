@@ -424,37 +424,39 @@ unittest
     backend.free(gradInputBuffer);
 }
 
-@("MatMulNode 2D forward pass - GL")
-unittest
+static foreach (backendName; ["CPU", "GL"])
 {
-    import glbackend;
-    scope backend = new GLBackend();
-    
-    // Create 2x3 @ 3x2 -> 2x2
-    auto aBuffer = backend.allocate(6 * float.sizeof);
-    auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
-    
-    auto bBuffer = backend.allocate(6 * float.sizeof);
-    auto bView = TensorView(bBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(bBuffer, [1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f]);
-    
-    auto outputBuffer = backend.allocate(4 * float.sizeof);
-    auto outputView = TensorView(outputBuffer, [2UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
-    
-    backend.matmul(outputView, aView, bView);
-    
-    auto result = cast(float[])backend.download(outputBuffer, 4 * float.sizeof);
-    
-    // Expected: [[1, 2], [4, 5]]
-    result[0].should.be.approximately(1.0f, error=1e-5);
-    result[1].should.be.approximately(2.0f, error=1e-5);
-    result[2].should.be.approximately(4.0f, error=1e-5);
-    result[3].should.be.approximately(5.0f, error=1e-5);
-    
-    backend.free(aBuffer);
-    backend.free(bBuffer);
-    backend.free(outputBuffer);
+    @("MatMulNode 2D forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create 2x3 @ 3x2 -> 2x2
+        auto aBuffer = backend.allocate(6 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+        
+        auto bBuffer = backend.allocate(6 * float.sizeof);
+        auto bView = TensorView(bBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f]);
+        
+        auto outputBuffer = backend.allocate(4 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [2UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        
+        backend.matmul(outputView, aView, bView);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 4 * float.sizeof);
+        
+        // Expected: [[1, 2], [4, 5]]
+        result[0].should.be.approximately(1.0f, error=1e-5);
+        result[1].should.be.approximately(2.0f, error=1e-5);
+        result[2].should.be.approximately(4.0f, error=1e-5);
+        result[3].should.be.approximately(5.0f, error=1e-5);
+        
+        backend.free(aBuffer);
+        backend.free(bBuffer);
+        backend.free(outputBuffer);
+    }
 }
 
 @("MatMulNode batched forward pass - CPU")
