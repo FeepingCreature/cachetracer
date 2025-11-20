@@ -561,12 +561,14 @@ void main() {
         
         foreach_reverse (i; 0 .. rank)
         {
-            if (i == rank - 1)
+            if (i == 0)
             {
+                // First dimension: remainder after dividing by all others
                 indexDecomp ~= format!"    out_indices[%d] = temp;\n"(i);
             }
             else
             {
+                // Other dimensions: modulo then divide
                 indexDecomp ~= format!"    out_indices[%d] = temp %% out_dim%d;\n"(i, i);
                 indexDecomp ~= format!"    temp /= out_dim%d;\n"(i);
             }
@@ -647,12 +649,14 @@ void main() {
         
         foreach_reverse (i; 0 .. rank)
         {
-            if (i == rank - 1)
+            if (i == 0)
             {
+                // First dimension: remainder after dividing by all others
                 indexDecomp ~= format!"    in_indices[%d] = temp;\n"(i);
             }
             else
             {
+                // Other dimensions: modulo then divide
                 indexDecomp ~= format!"    in_indices[%d] = temp %% in_dim%d;\n"(i, i);
                 indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
             }
