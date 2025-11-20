@@ -241,164 +241,161 @@ static foreach (backendName; ["CPU", "GL"])
         a.cleanup(backend);
         output.cleanup(backend);
     }
-}
 
-@("ReluNode backward pass")
-unittest
-{
-    scope backend = createBackend("CPU");
+    @("ReluNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
     
-    // Input with mixed positive/negative values
-    auto input = TestParam.create(backend, 5, [-2.0f, -1.0f, 0.0f, 1.0f, 2.0f]);
-    auto output = TestOutput.create(backend, 5);
-    auto gradOutput = TestOutput.create(backend, 5);
-    auto gradInput = TestOutput.create(backend, 5);
-    
-    // Forward pass
-    auto reluNode = new ReluNode();
-    reluNode.forward(backend, output.view, [input.dataView]);
-    
-    // Output should be [0, 0, 0, 1, 2]
-    auto fwdResult = output.download(backend);
-    fwdResult.should.equal([0.0f, 0.0f, 0.0f, 1.0f, 2.0f]);
-    
-    // Set gradient output to all 1s
-    backend.uploadFloats(gradOutput.buffer, [1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
-    
-    // Backward pass
-    reluNode.backward(backend, [gradInput.view], gradOutput.view, [input.dataView]);
-    
-    // Gradient should be 0 where input <= 0, and 1 where input > 0
-    auto bwdResult = gradInput.download(backend);
-    bwdResult.should.equal([0.0f, 0.0f, 0.0f, 1.0f, 1.0f]);
-    
-    input.cleanup(backend);
-    output.cleanup(backend);
-    gradOutput.cleanup(backend);
-    gradInput.cleanup(backend);
-}
+        // Input with mixed positive/negative values
+        auto input = TestParam.create(backend, 5, [-2.0f, -1.0f, 0.0f, 1.0f, 2.0f]);
+        auto output = TestOutput.create(backend, 5);
+        auto gradOutput = TestOutput.create(backend, 5);
+        auto gradInput = TestOutput.create(backend, 5);
 
-@("SumNode forward pass")
-unittest
-{
-    scope backend = createBackend("CPU");
-    
-    // Create 2x3 input: [[1, 2, 3], [4, 5, 6]]
-    auto inputBuffer = backend.allocate(6 * float.sizeof);
-    auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
-    
-    // Sum along axis 0 (rows) -> output shape [3]
-    // Expected: [1+4, 2+5, 3+6] = [5, 7, 9]
-    auto outputBuffer = backend.allocate(3 * float.sizeof);
-    auto outputView = TensorView(outputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-    
-    auto sumNode = new SumNode(0);
-    sumNode.forward(backend, outputView, [inputView]);
-    
-    auto result = cast(float[])backend.download(outputBuffer, 3 * float.sizeof);
-    result.should.equal([5.0f, 7.0f, 9.0f]);
-    
-    backend.free(inputBuffer);
-    backend.free(outputBuffer);
-}
+        // Forward pass
+        auto reluNode = new ReluNode();
+        reluNode.forward(backend, output.view, [input.dataView]);
 
-@("SumNode backward pass")
-unittest
-{
-    scope backend = createBackend("CPU");
-    
-    // Create 2x3 input
-    auto inputBuffer = backend.allocate(6 * float.sizeof);
-    auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
-    
-    // Gradient output shape [3] (summed along axis 0)
-    auto gradOutputBuffer = backend.allocate(3 * float.sizeof);
-    auto gradOutputView = TensorView(gradOutputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(gradOutputBuffer, [1.0f, 2.0f, 3.0f]);
-    
-    // Gradient input shape [2, 3]
-    auto gradInputBuffer = backend.allocate(6 * float.sizeof);
-    auto gradInputView = TensorView(gradInputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    
-    auto sumNode = new SumNode(0);
-    sumNode.backward(backend, [gradInputView], gradOutputView, [inputView]);
-    
-    // Gradient should broadcast: [[1, 2, 3], [1, 2, 3]]
-    auto result = cast(float[])backend.download(gradInputBuffer, 6 * float.sizeof);
-    result.should.equal([1.0f, 2.0f, 3.0f, 1.0f, 2.0f, 3.0f]);
-    
-    backend.free(inputBuffer);
-    backend.free(gradOutputBuffer);
-    backend.free(gradInputBuffer);
-}
+        // Output should be [0, 0, 0, 1, 2]
+        auto fwdResult = output.download(backend);
+        fwdResult.should.equal([0.0f, 0.0f, 0.0f, 1.0f, 2.0f]);
 
-@("MaxNode forward pass")
-unittest
-{
-    scope backend = createBackend("CPU");
-    
-    // Create 2x3 input: [[1, 5, 3], [4, 2, 6]]
-    auto inputBuffer = backend.allocate(6 * float.sizeof);
-    auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(inputBuffer, [1.0f, 5.0f, 3.0f, 4.0f, 2.0f, 6.0f]);
-    
-    // Max along axis 0 (rows) -> output shape [3]
-    // Expected: [max(1,4), max(5,2), max(3,6)] = [4, 5, 6]
-    auto outputBuffer = backend.allocate(3 * float.sizeof);
-    auto outputView = TensorView(outputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-    
-    auto maxNode = new MaxNode(0);
-    maxNode.forward(backend, outputView, [inputView]);
-    
-    auto result = cast(float[])backend.download(outputBuffer, 3 * float.sizeof);
-    result.should.equal([4.0f, 5.0f, 6.0f]);
-    
-    backend.free(inputBuffer);
-    backend.free(outputBuffer);
-}
+        // Set gradient output to all 1s
+        backend.uploadFloats(gradOutput.buffer, [1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
 
-@("MaxNode backward pass")
-unittest
-{
-    scope backend = createBackend("CPU");
-    
-    // Create 2x3 input: [[1, 5, 3], [4, 2, 6]]
-    auto inputBuffer = backend.allocate(6 * float.sizeof);
-    auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(inputBuffer, [1.0f, 5.0f, 3.0f, 4.0f, 2.0f, 6.0f]);
-    
-    // Forward to get output
-    auto outputBuffer = backend.allocate(3 * float.sizeof);
-    auto outputView = TensorView(outputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-    auto maxNode = new MaxNode(0);
-    maxNode.forward(backend, outputView, [inputView]);
-    
-    // Gradient output shape [3]
-    auto gradOutputBuffer = backend.allocate(3 * float.sizeof);
-    auto gradOutputView = TensorView(gradOutputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(gradOutputBuffer, [1.0f, 2.0f, 3.0f]);
-    
-    // Gradient input shape [2, 3]
-    auto gradInputBuffer = backend.allocate(6 * float.sizeof);
-    auto gradInputView = TensorView(gradInputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-    
-    maxNode.backward(backend, [gradInputView], gradOutputView, [inputView, outputView]);
-    
-    // Gradient should be non-zero only where input == max
-    // [[0, 2, 0], [1, 0, 3]] (max positions: [4, 5, 6])
-    auto result = cast(float[])backend.download(gradInputBuffer, 6 * float.sizeof);
-    result.should.equal([0.0f, 2.0f, 0.0f, 1.0f, 0.0f, 3.0f]);
-    
-    backend.free(inputBuffer);
-    backend.free(outputBuffer);
-    backend.free(gradOutputBuffer);
-    backend.free(gradInputBuffer);
-}
+        // Backward pass
+        reluNode.backward(backend, [gradInput.view], gradOutput.view, [input.dataView]);
 
-static foreach (backendName; ["CPU", "GL"])
-{
+        // Gradient should be 0 where input <= 0, and 1 where input > 0
+        auto bwdResult = gradInput.download(backend);
+        bwdResult.should.equal([0.0f, 0.0f, 0.0f, 1.0f, 1.0f]);
+    
+        input.cleanup(backend);
+        output.cleanup(backend);
+        gradOutput.cleanup(backend);
+        gradInput.cleanup(backend);
+    }
+
+    @("SumNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+    
+        // Create 2x3 input: [[1, 2, 3], [4, 5, 6]]
+        auto inputBuffer = backend.allocate(6 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+
+        // Sum along axis 0 (rows) -> output shape [3]
+        // Expected: [1+4, 2+5, 3+6] = [5, 7, 9]
+        auto outputBuffer = backend.allocate(3 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+
+        auto sumNode = new SumNode(0);
+        sumNode.forward(backend, outputView, [inputView]);
+
+        auto result = cast(float[])backend.download(outputBuffer, 3 * float.sizeof);
+        result.should.equal([5.0f, 7.0f, 9.0f]);
+    
+        backend.free(inputBuffer);
+        backend.free(outputBuffer);
+    }
+
+    @("SumNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+    
+        // Create 2x3 input
+        auto inputBuffer = backend.allocate(6 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+
+        // Gradient output shape [3] (summed along axis 0)
+        auto gradOutputBuffer = backend.allocate(3 * float.sizeof);
+        auto gradOutputView = TensorView(gradOutputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(gradOutputBuffer, [1.0f, 2.0f, 3.0f]);
+
+        // Gradient input shape [2, 3]
+        auto gradInputBuffer = backend.allocate(6 * float.sizeof);
+        auto gradInputView = TensorView(gradInputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+
+        auto sumNode = new SumNode(0);
+        sumNode.backward(backend, [gradInputView], gradOutputView, [inputView]);
+
+        // Gradient should broadcast: [[1, 2, 3], [1, 2, 3]]
+        auto result = cast(float[])backend.download(gradInputBuffer, 6 * float.sizeof);
+        result.should.equal([1.0f, 2.0f, 3.0f, 1.0f, 2.0f, 3.0f]);
+    
+        backend.free(inputBuffer);
+        backend.free(gradOutputBuffer);
+        backend.free(gradInputBuffer);
+    }
+
+    @("MaxNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+    
+        // Create 2x3 input: [[1, 5, 3], [4, 2, 6]]
+        auto inputBuffer = backend.allocate(6 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 5.0f, 3.0f, 4.0f, 2.0f, 6.0f]);
+
+        // Max along axis 0 (rows) -> output shape [3]
+        // Expected: [max(1,4), max(5,2), max(3,6)] = [4, 5, 6]
+        auto outputBuffer = backend.allocate(3 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+
+        auto maxNode = new MaxNode(0);
+        maxNode.forward(backend, outputView, [inputView]);
+
+        auto result = cast(float[])backend.download(outputBuffer, 3 * float.sizeof);
+        result.should.equal([4.0f, 5.0f, 6.0f]);
+    
+        backend.free(inputBuffer);
+        backend.free(outputBuffer);
+    }
+
+    @("MaxNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+    
+        // Create 2x3 input: [[1, 5, 3], [4, 2, 6]]
+        auto inputBuffer = backend.allocate(6 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 5.0f, 3.0f, 4.0f, 2.0f, 6.0f]);
+
+        // Forward to get output
+        auto outputBuffer = backend.allocate(3 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+        auto maxNode = new MaxNode(0);
+        maxNode.forward(backend, outputView, [inputView]);
+
+        // Gradient output shape [3]
+        auto gradOutputBuffer = backend.allocate(3 * float.sizeof);
+        auto gradOutputView = TensorView(gradOutputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(gradOutputBuffer, [1.0f, 2.0f, 3.0f]);
+
+        // Gradient input shape [2, 3]
+        auto gradInputBuffer = backend.allocate(6 * float.sizeof);
+        auto gradInputView = TensorView(gradInputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+
+        maxNode.backward(backend, [gradInputView], gradOutputView, [inputView, outputView]);
+
+        // Gradient should be non-zero only where input == max
+        // [[0, 2, 0], [1, 0, 3]] (max positions: [4, 5, 6])
+        auto result = cast(float[])backend.download(gradInputBuffer, 6 * float.sizeof);
+        result.should.equal([0.0f, 2.0f, 0.0f, 1.0f, 0.0f, 3.0f]);
+    
+        backend.free(inputBuffer);
+        backend.free(outputBuffer);
+        backend.free(gradOutputBuffer);
+        backend.free(gradInputBuffer);
+    }
+
     @("MatMulNode 2D forward pass with " ~ backendName ~ " backend")
     unittest
     {
@@ -430,64 +427,64 @@ static foreach (backendName; ["CPU", "GL"])
         backend.free(bBuffer);
         backend.free(outputBuffer);
     }
-}
 
-@("MatMulNode batched forward pass - CPU")
-unittest
-{
-    scope backend = createBackend("CPU");
+    @("MatMulNode batched forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
     
-    // Create batched inputs: (2, 3, 4) @ (2, 4, 5) -> (2, 3, 5)
-    // Batch 0: [[1,2,3,4], [5,6,7,8], [9,10,11,12]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]
-    // Batch 1: [[1,1,1,1], [2,2,2,2], [3,3,3,3]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]
+        // Create batched inputs: (2, 3, 4) @ (2, 4, 5) -> (2, 3, 5)
+        // Batch 0: [[1,2,3,4], [5,6,7,8], [9,10,11,12]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]
+        // Batch 1: [[1,1,1,1], [2,2,2,2], [3,3,3,3]] @ [[1,0,0,0,0], [0,1,0,0,0], [0,0,1,0,0], [0,0,0,1,0]]
+
+        auto aBuffer = backend.allocate(24 * float.sizeof);  // 2*3*4
+        auto aView = TensorView(aBuffer, [2UL, 3UL, 4UL].idup, [12UL, 4UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [
+            // Batch 0
+            1.0f, 2.0f, 3.0f, 4.0f,
+            5.0f, 6.0f, 7.0f, 8.0f,
+            9.0f, 10.0f, 11.0f, 12.0f,
+            // Batch 1
+            1.0f, 1.0f, 1.0f, 1.0f,
+            2.0f, 2.0f, 2.0f, 2.0f,
+            3.0f, 3.0f, 3.0f, 3.0f
+        ]);
+
+        auto bBuffer = backend.allocate(40 * float.sizeof);  // 2*4*5
+        auto bView = TensorView(bBuffer, [2UL, 4UL, 5UL].idup, [20UL, 5UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [
+            // Batch 0 - identity-like matrix (first 4 columns)
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+            // Batch 1 - same
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f
+        ]);
+
+        auto outputBuffer = backend.allocate(30 * float.sizeof);  // 2*3*5
+        auto outputView = TensorView(outputBuffer, [2UL, 3UL, 5UL].idup, [15UL, 5UL, 1UL].idup, 0, float.sizeof);
+
+        auto matmulNode = new MatMulNode();
+        matmulNode.forward(backend, outputView, [aView, bView]);
+
+        auto result = cast(float[])backend.download(outputBuffer, 30 * float.sizeof);
+
+        // Batch 0 result: first 4 columns of a, last column zeros
+        result[0..5].should.equal([1.0f, 2.0f, 3.0f, 4.0f, 0.0f]);
+        result[5..10].should.equal([5.0f, 6.0f, 7.0f, 8.0f, 0.0f]);
+        result[10..15].should.equal([9.0f, 10.0f, 11.0f, 12.0f, 0.0f]);
+
+        // Batch 1 result: first 4 columns of a, last column zeros
+        result[15..20].should.equal([1.0f, 1.0f, 1.0f, 1.0f, 0.0f]);
+        result[20..25].should.equal([2.0f, 2.0f, 2.0f, 2.0f, 0.0f]);
+        result[25..30].should.equal([3.0f, 3.0f, 3.0f, 3.0f, 0.0f]);
     
-    auto aBuffer = backend.allocate(24 * float.sizeof);  // 2*3*4
-    auto aView = TensorView(aBuffer, [2UL, 3UL, 4UL].idup, [12UL, 4UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(aBuffer, [
-        // Batch 0
-        1.0f, 2.0f, 3.0f, 4.0f,
-        5.0f, 6.0f, 7.0f, 8.0f,
-        9.0f, 10.0f, 11.0f, 12.0f,
-        // Batch 1
-        1.0f, 1.0f, 1.0f, 1.0f,
-        2.0f, 2.0f, 2.0f, 2.0f,
-        3.0f, 3.0f, 3.0f, 3.0f
-    ]);
-    
-    auto bBuffer = backend.allocate(40 * float.sizeof);  // 2*4*5
-    auto bView = TensorView(bBuffer, [2UL, 4UL, 5UL].idup, [20UL, 5UL, 1UL].idup, 0, float.sizeof);
-    backend.uploadFloats(bBuffer, [
-        // Batch 0 - identity-like matrix (first 4 columns)
-        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
-        // Batch 1 - same
-        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f, 0.0f
-    ]);
-    
-    auto outputBuffer = backend.allocate(30 * float.sizeof);  // 2*3*5
-    auto outputView = TensorView(outputBuffer, [2UL, 3UL, 5UL].idup, [15UL, 5UL, 1UL].idup, 0, float.sizeof);
-    
-    auto matmulNode = new MatMulNode();
-    matmulNode.forward(backend, outputView, [aView, bView]);
-    
-    auto result = cast(float[])backend.download(outputBuffer, 30 * float.sizeof);
-    
-    // Batch 0 result: first 4 columns of a, last column zeros
-    result[0..5].should.equal([1.0f, 2.0f, 3.0f, 4.0f, 0.0f]);
-    result[5..10].should.equal([5.0f, 6.0f, 7.0f, 8.0f, 0.0f]);
-    result[10..15].should.equal([9.0f, 10.0f, 11.0f, 12.0f, 0.0f]);
-    
-    // Batch 1 result: first 4 columns of a, last column zeros
-    result[15..20].should.equal([1.0f, 1.0f, 1.0f, 1.0f, 0.0f]);
-    result[20..25].should.equal([2.0f, 2.0f, 2.0f, 2.0f, 0.0f]);
-    result[25..30].should.equal([3.0f, 3.0f, 3.0f, 3.0f, 0.0f]);
-    
-    backend.free(aBuffer);
-    backend.free(bBuffer);
-    backend.free(outputBuffer);
+        backend.free(aBuffer);
+        backend.free(bBuffer);
+        backend.free(outputBuffer);
+    }
 }
