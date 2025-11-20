@@ -538,7 +538,8 @@ void main() {
     private string generateBroadcastShader(size_t rank, size_t axis)
     {
         string dimUniforms = "";
-        foreach (i; 0 .. rank)
+        // Skip dim0 - not used in index calculation
+        foreach (i; 1 .. rank)
         {
             dimUniforms ~= format!"uniform uint out_dim%d;\n"(i);
         }
@@ -615,7 +616,8 @@ void main() {
     private string generateMaxBackwardShader(size_t rank, size_t axis)
     {
         string dimUniforms = "";
-        foreach (i; 0 .. rank)
+        // Skip dim0 - not used in index calculation
+        foreach (i; 1 .. rank)
         {
             dimUniforms ~= format!"uniform uint in_dim%d;\n"(i);
         }
