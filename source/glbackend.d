@@ -869,8 +869,8 @@ void main() {
         shader.setUniform("in_offset", cast(uint)input.offset);
         shader.setUniform("axis_size", cast(uint)input.dims[axis]);
         
-        // Set all dimension sizes
-        foreach (i; 0 .. input.dims.length)
+        // Set dimension sizes (skip dim0 - not used in shader)
+        foreach (i; 1 .. input.dims.length)
         {
             shader.setUniform(format!"in_dim%d"(i), cast(uint)input.dims[i]);
         }
@@ -929,8 +929,8 @@ void main() {
         shader.setUniform("in_offset", cast(uint)input.offset);
         shader.setUniform("axis_size", cast(uint)input.dims[axis]);
         
-        // Set all dimension sizes
-        foreach (i; 0 .. input.dims.length)
+        // Set dimension sizes (skip dim0 - not used in shader)
+        foreach (i; 1 .. input.dims.length)
         {
             shader.setUniform(format!"in_dim%d"(i), cast(uint)input.dims[i]);
         }
@@ -984,8 +984,8 @@ void main() {
         shader.setUniform("in_offset", cast(uint)input.offset);
         shader.setUniform("total_size", cast(uint)output.totalSize());
         
-        // Set all dimension sizes
-        foreach (i; 0 .. output.dims.length)
+        // Set dimension sizes (skip dim0 - not used in shader)
+        foreach (i; 1 .. output.dims.length)
         {
             shader.setUniform(format!"out_dim%d"(i), cast(uint)output.dims[i]);
         }
@@ -1036,8 +1036,8 @@ void main() {
         shader.setUniform("out_offset", cast(uint)output.offset);
         shader.setUniform("total_size", cast(uint)input.totalSize());
         
-        // Set all dimension sizes
-        foreach (i; 0 .. input.dims.length)
+        // Set dimension sizes (skip dim0 - not used in shader)
+        foreach (i; 1 .. input.dims.length)
         {
             shader.setUniform(format!"in_dim%d"(i), cast(uint)input.dims[i]);
         }
