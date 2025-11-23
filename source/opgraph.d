@@ -501,6 +501,171 @@ class MaxNode : OpNode  // output = max(input, axis)
     }
 }
 
+class SigmoidNode : OpNode  // output = 1 / (1 + exp(-input))
+{
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sigmoid requires 1 input");
+        auto input = inputValues[0];
+        
+        // sigmoid(x) = 1 / (1 + exp(-x))
+        
+        // Compute -x
+        auto negBuffer = backend.allocate(input.totalSize() * input.elementSize);
+        auto negView = TensorView(negBuffer, input.dims, input.strides, 0, input.elementSize);
+        backend.neg(negView, input);
+        
+        // Compute exp(-x)
+        auto expBuffer = backend.allocate(input.totalSize() * input.elementSize);
+        auto expView = TensorView(expBuffer, input.dims, input.strides, 0, input.elementSize);
+        backend.exp(expView, negView);
+        
+        // Compute 1 + exp(-x)
+        auto onesBuffer = backend.allocate(input.totalSize() * input.elementSize);
+        auto onesView = TensorView(onesBuffer, input.dims, input.strides, 0, input.elementSize);
+        float[] ones = new float[input.totalSize()];
+        ones[] = 1.0f;
+        backend.upload(onesBuffer, cast(const ubyte[])ones);
+        
+        auto onePlusExpBuffer = backend.allocate(input.totalSize() * input.elementSize);
+        auto onePlusExpView = TensorView(onePlusExpBuffer, input.dims, input.strides, 0, input.elementSize);
+        backend.add(onePlusExpView, onesView, expView);
+        
+        // Compute 1 / (1 + exp(-x))
+        backend.div(output, onesView, onePlusExpView);
+        
+        backend.free(negBuffer);
+        backend.free(expBuffer);
+        backend.free(onesBuffer);
+        backend.free(onePlusExpBuffer);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Sigmoid has 1 input");
+        assert(savedData.length == 1, "Sigmoid needs saved output");
+        
+        // d/dx sigmoid(x) = sigmoid(x) * (1 - sigmoid(x))
+        // savedData = [sigmoid(x)] (output)
+        auto sigmoidOutput = savedData[0];
+        
+        // Compute 1 - sigmoid(x)
+        auto onesBuffer = backend.allocate(sigmoidOutput.totalSize() * sigmoidOutput.elementSize);
+        auto onesView = TensorView(onesBuffer, sigmoidOutput.dims, sigmoidOutput.strides, 0, sigmoidOutput.elementSize);
+        float[] ones = new float[sigmoidOutput.totalSize()];
+        ones[] = 1.0f;
+        backend.upload(onesBuffer, cast(const ubyte[])ones);
+        
+        auto oneMinusSigmoidBuffer = backend.allocate(sigmoidOutput.totalSize() * sigmoidOutput.elementSize);
+        auto oneMinusSigmoidView = TensorView(oneMinusSigmoidBuffer, sigmoidOutput.dims, sigmoidOutput.strides, 0, sigmoidOutput.elementSize);
+        backend.sub(oneMinusSigmoidView, onesView, sigmoidOutput);
+        
+        // Compute sigmoid(x) * (1 - sigmoid(x))
+        auto derivBuffer = backend.allocate(sigmoidOutput.totalSize() * sigmoidOutput.elementSize);
+        auto derivView = TensorView(derivBuffer, sigmoidOutput.dims, sigmoidOutput.strides, 0, sigmoidOutput.elementSize);
+        backend.mul(derivView, sigmoidOutput, oneMinusSigmoidView);
+        
+        // grad_input = grad_output * derivative
+        backend.mul(gradInputs[0], gradOutput, derivView);
+        
+        backend.free(onesBuffer);
+        backend.free(oneMinusSigmoidBuffer);
+        backend.free(derivBuffer);
+    }
+    
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return true; }  // Need sigmoid(x) for backward
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sigmoid requires 1 input");
+        return inputValues[0].dims.dup;
+    }
+}
+
+class SliceNode : OpNode  // output = input[..., start:start+count, ...] along axis
+{
+    size_t axis;
+    size_t start;
+    size_t count;
+    
+    this(size_t axis, size_t start, size_t count)
+    {
+        this.axis = axis;
+        this.start = start;
+        this.count = count;
+    }
+    
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Slice requires 1 input");
+        auto input = inputValues[0];
+        
+        assert(axis < input.dims.length, "Axis out of bounds");
+        assert(start + count <= input.dims[axis], "Slice out of bounds");
+        
+        // Build start/end arrays for all dimensions
+        size_t[] starts = new size_t[input.dims.length];
+        size_t[] ends = new size_t[input.dims.length];
+        
+        foreach (i; 0 .. input.dims.length)
+        {
+            if (i == axis)
+            {
+                starts[i] = start;
+                ends[i] = start + count;
+            }
+            else
+            {
+                starts[i] = 0;
+                ends[i] = input.dims[i];
+            }
+        }
+        
+        // Create sliced view
+        auto slicedView = backend.slice(input, starts, ends);
+        
+        // Copy to output
+        backend.copy(output, slicedView);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        // TODO: Implement backward pass
+        // This requires scattering gradOutput into the sliced region of gradInput
+        // (zeros elsewhere) - essentially the inverse of concat
+        assert(false, "SliceNode backward not yet implemented");
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need input shape for backward
+    override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Slice requires 1 input");
+        auto input = inputValues[0];
+        
+        assert(axis < input.dims.length, "Axis out of bounds");
+        assert(start + count <= input.dims[axis], "Slice out of bounds");
+        
+        // Output shape is input shape with axis dimension reduced
+        size_t[] outputDims = input.dims.dup;
+        outputDims[axis] = count;
+        
+        return outputDims;
+    }
+}
+
 class MatMulNode : OpNode  // output = a @ b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)

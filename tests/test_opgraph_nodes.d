@@ -396,6 +396,72 @@ static foreach (backendName; ["CPU", "GL"])
         backend.free(gradInputBuffer);
     }
 
+    @("SigmoidNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        auto a = TestParam.create(backend, 5, [-2.0f, -1.0f, 0.0f, 1.0f, 2.0f]);
+        auto output = TestOutput.create(backend, 5);
+        
+        auto sigmoidNode = new SigmoidNode();
+        sigmoidNode.forward(backend, output.view, [a.dataView]);
+        
+        auto result = output.download(backend);
+        
+        // sigmoid(-2) ≈ 0.119
+        // sigmoid(-1) ≈ 0.269
+        // sigmoid(0) = 0.5
+        // sigmoid(1) ≈ 0.731
+        // sigmoid(2) ≈ 0.881
+        import std.math : exp;
+        result[0].should.be.approximately(1.0f / (1.0f + exp(2.0f)), error=1e-5);
+        result[1].should.be.approximately(1.0f / (1.0f + exp(1.0f)), error=1e-5);
+        result[2].should.be.approximately(0.5f, error=1e-5);
+        result[3].should.be.approximately(1.0f / (1.0f + exp(-1.0f)), error=1e-5);
+        result[4].should.be.approximately(1.0f / (1.0f + exp(-2.0f)), error=1e-5);
+        
+        a.cleanup(backend);
+        output.cleanup(backend);
+    }
+
+    @("SigmoidNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        auto input = TestParam.create(backend, 3, [0.0f, 1.0f, -1.0f]);
+        auto output = TestOutput.create(backend, 3);
+        auto gradOutput = TestOutput.create(backend, 3);
+        auto gradInput = TestOutput.create(backend, 3);
+        
+        // Forward pass
+        auto sigmoidNode = new SigmoidNode();
+        sigmoidNode.forward(backend, output.view, [input.dataView]);
+        
+        auto fwdResult = output.download(backend);
+        
+        // Set gradient output to all 1s
+        backend.uploadFloats(gradOutput.buffer, [1.0f, 1.0f, 1.0f]);
+        
+        // Backward pass
+        sigmoidNode.backward(backend, [gradInput.view], gradOutput.view, [output.view]);
+        
+        auto bwdResult = gradInput.download(backend);
+        
+        // d/dx sigmoid(x) = sigmoid(x) * (1 - sigmoid(x))
+        // For x=0: sigmoid(0) = 0.5, gradient = 0.5 * 0.5 = 0.25
+        // For x=1: sigmoid(1) ≈ 0.731, gradient ≈ 0.731 * 0.269 ≈ 0.197
+        // For x=-1: sigmoid(-1) ≈ 0.269, gradient ≈ 0.269 * 0.731 ≈ 0.197
+        bwdResult[0].should.be.approximately(0.25f, error=1e-5);
+        bwdResult[1].should.be.approximately(fwdResult[1] * (1.0f - fwdResult[1]), error=1e-5);
+        bwdResult[2].should.be.approximately(fwdResult[2] * (1.0f - fwdResult[2]), error=1e-5);
+        
+        input.cleanup(backend);
+        output.cleanup(backend);
+        gradOutput.cleanup(backend);
+        gradInput.cleanup(backend);
+    }
+
     @("MatMulNode 2D forward pass with " ~ backendName ~ " backend")
     unittest
     {
