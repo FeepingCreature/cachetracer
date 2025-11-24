@@ -87,7 +87,7 @@ class Camera {
 }
 
 extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
-    auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
+    auto state = cast(WindowState)glfwGetWindowUserPointer(window);
     if (state is null || !state.mouseCaptured) return;
     
     if (state.firstMouse) {
@@ -108,7 +108,7 @@ extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
 }
 
 extern(C) void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
-    auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
+    auto state = cast(WindowState)glfwGetWindowUserPointer(window);
     if (state is null) return;
     
     // Toggle mouse capture on left click (button 0 = left button)
