@@ -7,6 +7,20 @@ module evaluator;
 import backend;
 import opgraph;
 import std.stdio;
+import std.datetime.stopwatch : StopWatch, AutoStart;
+import std.process : environment;
+import std.format : format;
+import std.string : lastIndexOf;
+
+/**
+ * Per-node profiling information.
+ */
+private struct NodeProfile
+{
+    OpNode node;
+    double timeMs;
+    string opType;
+}
 
 class Evaluator
 {
@@ -21,6 +35,9 @@ class Evaluator
     
     // Track all allocated buffers for cleanup
     private BufferID[] allocatedBuffers;
+    
+    // Performance profiling
+    private NodeProfile[] profiles;
     
     this(Backend backend, OpNode root)
     {
@@ -54,10 +71,16 @@ class Evaluator
         // Clean up buffers from previous pass
         cleanup();
         
+        // Clear profiles from previous pass
+        profiles.length = 0;
+        
         auto result = evaluateForward(root);
         
         // Force materialization of the result
         backend.materialize(result);
+        
+        // Dump profiling info if requested
+        dumpDotFile();
         
         return result;
     }
@@ -208,10 +231,20 @@ class Evaluator
         if (node in forwardCache)
             return forwardCache[node];
         
+        // Start timing
+        auto sw = StopWatch(AutoStart.yes);
+        
         if (auto param = cast(ParameterNode)node)
         {
             // Parameter - just return its data
             forwardCache[node] = param.data;
+            
+            // Record timing
+            sw.stop();
+            double timeMs = sw.peek().total!"usecs" / 1000.0;
+            string opType = getOpTypeName(node);
+            profiles ~= NodeProfile(node, timeMs, opType);
+            
             return param.data;
         }
 
@@ -263,7 +296,97 @@ class Evaluator
         }
         
         forwardCache[node] = result;
+        
+        // Record timing
+        sw.stop();
+        double timeMs = sw.peek().total!"usecs" / 1000.0;
+        string opType = getOpTypeName(node);
+        profiles ~= NodeProfile(node, timeMs, opType);
+        
         return result;
+    }
+    
+    /**
+     * Get human-readable operation type name.
+     */
+    private static string getOpTypeName(OpNode node)
+    {
+        string fullName = typeid(node).name;
+        
+        // Strip module prefix (e.g., "opgraph.AddNode" -> "AddNode")
+        auto lastDot = fullName.lastIndexOf('.');
+        if (lastDot >= 0)
+            return fullName[lastDot + 1 .. $];
+        
+        return fullName;
+    }
+    
+    /**
+     * Dump profiling info to DOT file if MVPGRAD_PROFILE env var is set.
+     * 
+     * Set MVPGRAD_PROFILE=1 to enable profiling.
+     * Set MVPGRAD_PROFILE_FILE to customize output filename (default: mvpgrad_profile.dot).
+     * 
+     * Example:
+     *   MVPGRAD_PROFILE=1 MVPGRAD_PROFILE_FILE=profile.dot dub test
+     *   dot -Tpng profile.dot -o profile.png
+     */
+    private void dumpDotFile()
+    {
+        if (environment.get("MVPGRAD_PROFILE") is null)
+            return;
+        
+        string filename = environment.get("MVPGRAD_PROFILE_FILE", "mvpgrad_profile.dot");
+        
+        auto f = File(filename, "w");
+        scope(exit) f.close();
+        
+        f.writeln("digraph ComputationGraph {");
+        f.writeln("  rankdir=TB;");
+        f.writeln("  node [shape=box, style=filled, fillcolor=lightblue];");
+        f.writeln();
+        
+        // Assign IDs to each node
+        size_t[OpNode] nodeIds;
+        foreach (i, prof; profiles)
+        {
+            nodeIds[prof.node] = i;
+        }
+        
+        // Write node definitions with timing info
+        foreach (i, prof; profiles)
+        {
+            // Color-code by time (red for slow, green for fast)
+            string color = "lightblue";
+            if (prof.timeMs > 1.0)
+                color = "salmon";
+            else if (prof.timeMs > 0.1)
+                color = "lightyellow";
+            else
+                color = "lightgreen";
+            
+            f.writefln(`  node%d [label="%s\n%.3f ms", fillcolor="%s"];`, 
+                       i, prof.opType, prof.timeMs, color);
+        }
+        
+        f.writeln();
+        
+        // Write edges (dependencies)
+        foreach (i, prof; profiles)
+        {
+            foreach (input; prof.node.inputs)
+            {
+                if (input in nodeIds)
+                {
+                    f.writefln("  node%d -> node%d;", nodeIds[input], i);
+                }
+            }
+        }
+        
+        f.writeln("}");
+        
+        writefln("Profiling data written to: %s", filename);
+        writefln("Generate visualization with: dot -Tpng %s -o %s.png", filename, filename);
     }
     
     /**
