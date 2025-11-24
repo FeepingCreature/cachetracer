@@ -124,45 +124,58 @@ class TwoStageMLP {
      * Apply positional encoding using GPU sin/cos operations
      * Input: separate x, y, z coordinate tensors (batch, 1) each
      * Output: encoded positions (batch, 36)
+     * 
+     * Uses static foreach to build concatenation - each concat has its own inferred type
      */
     auto buildPositionalEncodingGPU(XType, YType, ZType)(
         XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
     ) {
         import std.math : PI;
-        import std.algorithm : map;
-        import std.range : iota;
-        import std.array : array, join;
-        import std.typecons : tuple;
         
-        // Collect all sin/cos features
-        auto allFeatures = [
-            // Process each dimension (x, y, z)
-            xCoords, yCoords, zCoords
-        ].map!((coords) {
-            // For each frequency level
-            return iota(L).map!((level) {
-                import std.typecons : tuple;
-                float freq = (1 << level) * PI;
-                
-                // Create frequency scalar and broadcast to batch size
-                auto freqScalar = builder.parameter!(float, value(1))([1], false);
-                builder.upload(freqScalar, [freq]);
-                auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
-                
-                // Scale coordinates by frequency
-                auto scaled = builder.mul(coords, freqVec);
-                
-                // Return both sin and cos as a tuple for flattening
-                return tuple(builder.sin(scaled), builder.cos(scaled));
-            }).array;
-        }).join  // Flatten the outer array
-         .map!(t => [t[0], t[1]])  // Convert tuples to arrays
-         .join;  // Flatten to single array of all features
+        // Helper to create sin and cos features for a coordinate at a frequency level
+        auto makeFeatures(CoordType)(CoordType coords, int level) {
+            float freq = (1 << level) * PI;
+            auto freqScalar = builder.parameter!(float, value(1))([1], false);
+            builder.upload(freqScalar, [freq]);
+            auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
+            auto scaled = builder.mul(coords, freqVec);
+            
+            struct Features {
+                typeof(builder.sin(scaled)) sin;
+                typeof(builder.cos(scaled)) cos;
+            }
+            return Features(builder.sin(scaled), builder.cos(scaled));
+        }
         
-        // Concatenate all features: (batch, 1) + (batch, 1) + ... -> (batch, 36)
-        auto result = allFeatures[0];
-        foreach (feat; allFeatures[1 .. $]) {
-            result = builder.concat!1(result, feat);
+        // Start with first feature: sin(x * π)
+        auto feat0 = makeFeatures(xCoords, 0);
+        auto result = feat0.sin;
+        
+        // Concatenate all 36 features using static foreach (type inference handles shape changes)
+        result = builder.concat!1(result, feat0.cos);
+        
+        static foreach (level; 1 .. L) {
+            {
+                auto feat = makeFeatures(xCoords, level);
+                result = builder.concat!1(result, feat.sin);
+                result = builder.concat!1(result, feat.cos);
+            }
+        }
+        
+        static foreach (level; 0 .. L) {
+            {
+                auto feat = makeFeatures(yCoords, level);
+                result = builder.concat!1(result, feat.sin);
+                result = builder.concat!1(result, feat.cos);
+            }
+        }
+        
+        static foreach (level; 0 .. L) {
+            {
+                auto feat = makeFeatures(zCoords, level);
+                result = builder.concat!1(result, feat.sin);
+                result = builder.concat!1(result, feat.cos);
+            }
         }
         
         return result;
@@ -466,44 +479,58 @@ class SceneMLP {
      * Apply positional encoding using GPU sin/cos operations
      * Input: separate x, y, z coordinate tensors (batch, 1) each
      * Output: encoded positions (batch, 36)
+     * 
+     * Uses static foreach to build concatenation - each concat has its own inferred type
      */
     auto buildPositionalEncodingGPU(XType, YType, ZType)(
         XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
     ) {
         import std.math : PI;
-        import std.algorithm : map;
-        import std.range : iota;
-        import std.array : array, join;
-        import std.typecons : tuple;
         
-        // Collect all sin/cos features
-        auto allFeatures = [
-            // Process each dimension (x, y, z)
-            xCoords, yCoords, zCoords
-        ].map!((coords) {
-            // For each frequency level
-            return iota(L).map!((level) {
-                float freq = (1 << level) * PI;
-                
-                // Create frequency scalar and broadcast to batch size
-                auto freqScalar = builder.parameter!(float, value(1))([1], false);
-                builder.upload(freqScalar, [freq]);
-                auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
-                
-                // Scale coordinates by frequency
-                auto scaled = builder.mul(coords, freqVec);
-                
-                // Return both sin and cos as a tuple for flattening
-                return tuple(builder.sin(scaled), builder.cos(scaled));
-            }).array;
-        }).join  // Flatten the outer array
-         .map!(t => [t[0], t[1]])  // Convert tuples to arrays
-         .join;  // Flatten to single array of all features
+        // Helper to create sin and cos features for a coordinate at a frequency level
+        auto makeFeatures(CoordType)(CoordType coords, int level) {
+            float freq = (1 << level) * PI;
+            auto freqScalar = builder.parameter!(float, value(1))([1], false);
+            builder.upload(freqScalar, [freq]);
+            auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
+            auto scaled = builder.mul(coords, freqVec);
+            
+            struct Features {
+                typeof(builder.sin(scaled)) sin;
+                typeof(builder.cos(scaled)) cos;
+            }
+            return Features(builder.sin(scaled), builder.cos(scaled));
+        }
         
-        // Concatenate all features: (batch, 1) + (batch, 1) + ... -> (batch, 36)
-        auto result = allFeatures[0];
-        foreach (feat; allFeatures[1 .. $]) {
-            result = builder.concat!1(result, feat);
+        // Start with first feature: sin(x * π)
+        auto feat0 = makeFeatures(xCoords, 0);
+        auto result = feat0.sin;
+        
+        // Concatenate all 36 features using static foreach (type inference handles shape changes)
+        result = builder.concat!1(result, feat0.cos);
+        
+        static foreach (level; 1 .. L) {
+            {
+                auto feat = makeFeatures(xCoords, level);
+                result = builder.concat!1(result, feat.sin);
+                result = builder.concat!1(result, feat.cos);
+            }
+        }
+        
+        static foreach (level; 0 .. L) {
+            {
+                auto feat = makeFeatures(yCoords, level);
+                result = builder.concat!1(result, feat.sin);
+                result = builder.concat!1(result, feat.cos);
+            }
+        }
+        
+        static foreach (level; 0 .. L) {
+            {
+                auto feat = makeFeatures(zCoords, level);
+                result = builder.concat!1(result, feat.sin);
+                result = builder.concat!1(result, feat.cos);
+            }
         }
         
         return result;

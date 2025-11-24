@@ -284,9 +284,10 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
     
     // Upload and encode on GPU
     import evaluator;
-    auto xParamFine = mlp.builder.parameter!(float, mlp.vBatch, mlp.value(1))([width * height, 1], false);
-    auto yParamFine = mlp.builder.parameter!(float, mlp.vBatch, mlp.value(1))([width * height, 1], false);
-    auto zParamFine = mlp.builder.parameter!(float, mlp.vBatch, mlp.value(1))([width * height, 1], false);
+    import symbolic : value;
+    auto xParamFine = mlp.builder.parameter!(float, mlp.vBatch, value(1))([width * height, 1], false);
+    auto yParamFine = mlp.builder.parameter!(float, mlp.vBatch, value(1))([width * height, 1], false);
+    auto zParamFine = mlp.builder.parameter!(float, mlp.vBatch, value(1))([width * height, 1], false);
     mlp.builder.upload(xParamFine, xFine);
     mlp.builder.upload(yParamFine, yFine);
     mlp.builder.upload(zParamFine, zFine);
