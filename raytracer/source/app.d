@@ -1,5 +1,6 @@
 /**
- * GPU Raytracer using mvpgrad tensor library.
+ * CPU Raytracer with scene graph hierarchy.
+ * GPU is reserved for AI workload.
  */
 module app;
 
@@ -7,10 +8,16 @@ import std.stdio;
 import std.math;
 import std.string;
 import core.stdc.stdlib : exit;
+import std.parallelism : parallel;
+import std.range : iota;
 
 // Import C headers via ImportC
 import glfw;
 import gl;
+
+// Local modules
+import vec3;
+import scene;
 
 // Camera for first-person controls
 struct Camera {
@@ -89,6 +96,88 @@ extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action
     }
 }
 
+/**
+ * CPU raymarcher - sphere traces the scene
+ */
+float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+    float t = 0.0f;
+    
+    foreach (_; 0 .. 100) {
+        Vec3 p = ro + rd * t;
+        float d = scene.sdf(p);
+        
+        if (d < 0.001f) return t;
+        if (t > maxDist) break;
+        
+        t += d;
+    }
+    
+    return -1.0f;  // No hit
+}
+
+/**
+ * Render a single pixel
+ */
+Vec3 renderPixel(Scene scene, Camera* camera, int width, int height, int x, int y) {
+    // Convert pixel to normalized device coordinates
+    float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
+    float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
+    u *= cast(float)width / cast(float)height;  // Aspect ratio correction
+    v = -v;  // Flip Y
+    
+    // Camera setup
+    float yawRad = camera.yaw * PI / 180.0f;
+    float pitchRad = camera.pitch * PI / 180.0f;
+    
+    Vec3 forward = Vec3(
+        cos(pitchRad) * cos(yawRad),
+        sin(pitchRad),
+        cos(pitchRad) * sin(yawRad)
+    );
+    
+    Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
+    Vec3 up = right.cross(forward);
+    
+    // Ray direction with FOV
+    float fov = 90.0f;
+    float fovScale = tan(fov * PI / 180.0f / 2.0f);
+    Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
+    
+    // Ray origin
+    Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
+    
+    // Raymarch
+    float t = raymarch(scene, ro, rd);
+    
+    if (t > 0.0f) {
+        Vec3 hitPos = ro + rd * t;
+        return scene.color(hitPos);
+    } else {
+        // Sky color
+        return Vec3(0.5f, 0.7f, 1.0f);
+    }
+}
+
+/**
+ * Render entire frame on CPU
+ */
+void renderFrame(Scene scene, Camera* camera, int width, int height, ubyte[] pixels) {
+    // Parallel rendering by rows
+    foreach (y; parallel(iota(height))) {
+        foreach (x; 0 .. width) {
+            Vec3 color = renderPixel(scene, camera, width, height, x, y);
+            
+            // Convert to RGB bytes (flip Y for OpenGL)
+            int flippedY = height - 1 - y;
+            int idx = (flippedY * width + x) * 3;
+            
+            pixels[idx + 0] = cast(ubyte)(color.x * 255.0f);
+            pixels[idx + 1] = cast(ubyte)(color.y * 255.0f);
+            pixels[idx + 2] = cast(ubyte)(color.z * 255.0f);
+        }
+    }
+}
+
 GLuint compileShader(GLenum type, const(char)* source) {
     GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, null);
@@ -132,7 +221,7 @@ GLuint createShaderProgram(const(char)* vertexSource, const(char)* fragmentSourc
 
 void main()
 {
-    writeln("Raytracer starting...");
+    writeln("CPU Raytracer starting...");
     
     // Initialize GLFW
     if (!glfwInit()) {
@@ -146,7 +235,9 @@ void main()
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     
     // Create window
-    GLFWwindow* window = glfwCreateWindow(800, 600, "SDF Raytracer", null, null);
+    immutable int initialWidth = 800;
+    immutable int initialHeight = 600;
+    GLFWwindow* window = glfwCreateWindow(initialWidth, initialHeight, "CPU SDF Raytracer", null, null);
     if (!window) {
         writeln("Failed to create GLFW window");
         glfwTerminate();
@@ -162,105 +253,39 @@ void main()
     
     writeln("OpenGL Version: ", glGetString(GL_VERSION).fromStringz);
     
-    // Vertex shader - simple fullscreen quad
+    // Simple shaders that just blit a texture
     enum vertexShaderSource = q{
         #version 330 core
         layout (location = 0) in vec2 aPos;
-        out vec2 fragCoord;
+        layout (location = 1) in vec2 aTexCoord;
+        out vec2 TexCoord;
         void main() {
-            fragCoord = aPos;
+            TexCoord = aTexCoord;
             gl_Position = vec4(aPos, 0.0, 1.0);
         }
     }.toStringz;
     
-    // Fragment shader - SDF raymarching with checkerboard plane
     enum fragmentShaderSource = q{
         #version 330 core
-        in vec2 fragCoord;
+        in vec2 TexCoord;
         out vec4 FragColor;
-        
-        uniform vec3 cameraPos;
-        uniform float cameraYaw;
-        uniform float cameraPitch;
-        uniform vec2 resolution;
-        
-        // SDF for infinite plane at y=0
-        float sdPlane(vec3 p) {
-            return p.y;
-        }
-        
-        // Scene SDF
-        float scene(vec3 p) {
-            return sdPlane(p);
-        }
-        
-        // Raymarching
-        float raymarch(vec3 ro, vec3 rd) {
-            float t = 0.0;
-            for (int i = 0; i < 100; i++) {
-                vec3 p = ro + rd * t;
-                float d = scene(p);
-                if (d < 0.001) return t;
-                if (t > 100.0) break;
-                t += d;
-            }
-            return -1.0;
-        }
-        
-        // Checkerboard pattern
-        vec3 checkerboard(vec3 p) {
-            float scale = 1.0;
-            vec2 c = floor(p.xz / scale);
-            float pattern = mod(c.x + c.y, 2.0);
-            return pattern < 0.5 ? vec3(0.2) : vec3(0.8);
-        }
-        
+        uniform sampler2D screenTexture;
         void main() {
-            // Ray origin
-            vec3 ro = cameraPos;
-            
-            // Calculate ray direction from camera angles
-            float yaw = radians(cameraYaw);
-            float pitch = radians(cameraPitch);
-            
-            vec3 forward = vec3(cos(pitch) * cos(yaw), sin(pitch), cos(pitch) * sin(yaw));
-            vec3 right = normalize(cross(forward, vec3(0.0, 1.0, 0.0)));
-            vec3 up = cross(right, forward);
-            
-            // Convert fragment coord to NDC
-            vec2 uv = fragCoord * 0.5 + 0.5;
-            uv = uv * 2.0 - 1.0;
-            uv.x *= resolution.x / resolution.y;
-            
-            // Ray direction with field of view
-            float fov = 90.0;
-            float fovScale = tan(radians(fov / 2.0));
-            vec3 rd = normalize(forward + right * uv.x * fovScale + up * uv.y * fovScale);
-            
-            // Raymarch
-            float t = raymarch(ro, rd);
-            
-            if (t > 0.0) {
-                vec3 p = ro + rd * t;
-                vec3 color = checkerboard(p);
-                FragColor = vec4(color, 1.0);
-            } else {
-                // Sky color
-                FragColor = vec4(0.5, 0.7, 1.0, 1.0);
-            }
+            FragColor = texture(screenTexture, TexCoord);
         }
     }.toStringz;
     
     GLuint shaderProgram = createShaderProgram(vertexShaderSource, fragmentShaderSource);
     
-    // Fullscreen quad vertices
+    // Fullscreen quad vertices with texture coordinates
     float[] vertices = [
-        -1.0f, -1.0f,
-         1.0f, -1.0f,
-         1.0f,  1.0f,
-        -1.0f, -1.0f,
-         1.0f,  1.0f,
-        -1.0f,  1.0f
+        // positions   // texCoords
+        -1.0f, -1.0f,  0.0f, 0.0f,
+         1.0f, -1.0f,  1.0f, 0.0f,
+         1.0f,  1.0f,  1.0f, 1.0f,
+        -1.0f, -1.0f,  0.0f, 0.0f,
+         1.0f,  1.0f,  1.0f, 1.0f,
+        -1.0f,  1.0f,  0.0f, 1.0f
     ];
     
     GLuint VAO, VBO;
@@ -271,18 +296,32 @@ void main()
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
     glBufferData(GL_ARRAY_BUFFER, vertices.length * float.sizeof, vertices.ptr, GL_STATIC_DRAW);
     
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * float.sizeof, cast(void*)0);
+    // Position attribute
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * float.sizeof, cast(void*)0);
     glEnableVertexAttribArray(0);
+    // TexCoord attribute
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * float.sizeof, cast(void*)(2 * float.sizeof));
+    glEnableVertexAttribArray(1);
     
-    // Get uniform locations
-    GLint cameraPosLoc = glGetUniformLocation(shaderProgram, "cameraPos");
-    GLint cameraYawLoc = glGetUniformLocation(shaderProgram, "cameraYaw");
-    GLint cameraPitchLoc = glGetUniformLocation(shaderProgram, "cameraPitch");
-    GLint resolutionLoc = glGetUniformLocation(shaderProgram, "resolution");
+    // Create texture for CPU-rendered image
+    GLuint texture;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    
+    // Build scene
+    Scene scene = new Scene();
+    scene.add(new Plane(0.0f));  // Plane at y=0
     
     double lastTime = glfwGetTime();
+    int frameCount = 0;
+    double fpsTime = lastTime;
     
     writeln("Controls: WASD to move, Space/Shift for up/down, Mouse to look, ESC to exit");
+    writeln("Rendering on CPU...");
     
     // Main loop
     while (!glfwWindowShouldClose(window)) {
@@ -290,6 +329,14 @@ void main()
         double currentTime = glfwGetTime();
         float deltaTime = cast(float)(currentTime - lastTime);
         lastTime = currentTime;
+        
+        // FPS counter
+        frameCount++;
+        if (currentTime - fpsTime >= 1.0) {
+            writefln("FPS: %d", frameCount);
+            frameCount = 0;
+            fpsTime = currentTime;
+        }
         
         // Process input
         camera.processKeyboard(window, deltaTime);
@@ -299,17 +346,22 @@ void main()
         glfwGetFramebufferSize(window, &width, &height);
         glViewport(0, 0, width, height);
         
-        // Clear screen
+        // Allocate pixel buffer
+        ubyte[] pixels = new ubyte[width * height * 3];
+        
+        // Render on CPU
+        renderFrame(scene, &camera, width, height, pixels);
+        
+        // Upload to texture
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels.ptr);
+        
+        // Clear and draw
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         
-        // Render
         glUseProgram(shaderProgram);
-        glUniform3f(cameraPosLoc, camera.position[0], camera.position[1], camera.position[2]);
-        glUniform1f(cameraYawLoc, camera.yaw);
-        glUniform1f(cameraPitchLoc, camera.pitch);
-        glUniform2f(resolutionLoc, cast(float)width, cast(float)height);
-        
+        glBindTexture(GL_TEXTURE_2D, texture);
         glBindVertexArray(VAO);
         glDrawArrays(GL_TRIANGLES, 0, 6);
         
@@ -318,6 +370,7 @@ void main()
     }
     
     // Cleanup
+    glDeleteTextures(1, &texture);
     glDeleteVertexArrays(1, &VAO);
     glDeleteBuffers(1, &VBO);
     glDeleteProgram(shaderProgram);
@@ -325,5 +378,5 @@ void main()
     glfwDestroyWindow(window);
     glfwTerminate();
     
-    writeln("Raytracer shutdown complete");
+    writeln("CPU Raytracer shutdown complete");
 }
