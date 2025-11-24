@@ -27,19 +27,21 @@ class SceneMLP {
     enum L = 6;  // Frequency levels: 2^0, 2^1, ..., 2^5
     enum posEncSize = 3 * 2 * L;  // 3 input dims * 2 (sin/cos) * L levels = 36
     
-    // Network: 36 (pos enc) -> 64 -> 64 -> 3 (rgb)
+    // Network: 36 (pos enc) -> 128 -> 128 -> 128 -> 3 (rgb)
     enum v36 = value(posEncSize);  // positional encoding features
     enum v3 = value(3);            // output: rgb
-    enum v64 = value(64);          // hidden
+    enum v128 = value(128);        // hidden
     enum vBatch = value("batch");
     
     // Parameters
-    typeof(builder.parameter!(float, v36, v64)([posEncSize, 64], true)) w1;
-    typeof(builder.parameter!(float, v64)([64], true)) b1;
-    typeof(builder.parameter!(float, v64, v64)([64, 64], true)) w2;
-    typeof(builder.parameter!(float, v64)([64], true)) b2;
-    typeof(builder.parameter!(float, v64, v3)([64, 3], true)) w3;
-    typeof(builder.parameter!(float, v3)([3], true)) b3;
+    typeof(builder.parameter!(float, v36, v128)([posEncSize, 128], true)) w1;
+    typeof(builder.parameter!(float, v128)([128], true)) b1;
+    typeof(builder.parameter!(float, v128, v128)([128, 128], true)) w2;
+    typeof(builder.parameter!(float, v128)([128], true)) b2;
+    typeof(builder.parameter!(float, v128, v128)([128, 128], true)) w3;
+    typeof(builder.parameter!(float, v128)([128], true)) b3;
+    typeof(builder.parameter!(float, v128, v3)([128, 3], true)) w4;
+    typeof(builder.parameter!(float, v3)([3], true)) b4;
     
     SGD optimizer;
     
@@ -48,15 +50,17 @@ class SceneMLP {
         this.builder = TypedBuilder(backend);
         
         // Initialize parameters
-        w1 = builder.parameter!(float, v36, v64)([posEncSize, 64], true);
-        b1 = builder.parameter!(float, v64)([64], true);
-        w2 = builder.parameter!(float, v64, v64)([64, 64], true);
-        b2 = builder.parameter!(float, v64)([64], true);
-        w3 = builder.parameter!(float, v64, v3)([64, 3], true);
-        b3 = builder.parameter!(float, v3)([3], true);
+        w1 = builder.parameter!(float, v36, v128)([posEncSize, 128], true);
+        b1 = builder.parameter!(float, v128)([128], true);
+        w2 = builder.parameter!(float, v128, v128)([128, 128], true);
+        b2 = builder.parameter!(float, v128)([128], true);
+        w3 = builder.parameter!(float, v128, v128)([128, 128], true);
+        b3 = builder.parameter!(float, v128)([128], true);
+        w4 = builder.parameter!(float, v128, v3)([128, 3], true);
+        b4 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
-        optimizer = new SGD(backend, 0.0001f);  // Much lower learning rate
+        optimizer = new SGD(backend, 0.0005f);  // Increased learning rate
     }
     
     void initializeWeights() {
@@ -68,12 +72,14 @@ class SceneMLP {
             return generate!(() => uniform(-0.1f, 0.1f)).take(n).array;
         }
         
-        builder.upload(w1, genWeights(posEncSize * 64));
-        builder.upload(b1, genWeights(64));
-        builder.upload(w2, genWeights(64 * 64));
-        builder.upload(b2, genWeights(64));
-        builder.upload(w3, genWeights(64 * 3));
-        builder.upload(b3, genWeights(3));
+        builder.upload(w1, genWeights(posEncSize * 128));
+        builder.upload(b1, genWeights(128));
+        builder.upload(w2, genWeights(128 * 128));
+        builder.upload(b2, genWeights(128));
+        builder.upload(w3, genWeights(128 * 128));
+        builder.upload(b3, genWeights(128));
+        builder.upload(w4, genWeights(128 * 3));
+        builder.upload(b4, genWeights(3));
     }
     
     /**
@@ -120,9 +126,14 @@ class SceneMLP {
         auto h2b = builder.add(h2, b2_broadcast);
         auto a2 = builder.relu(h2b);
         
-        auto output = builder.matmul(a2, w3);
+        auto h3 = builder.matmul(a2, w3);
         auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(b3, batchSize);
-        auto outputBias = builder.add(output, b3_broadcast);
+        auto h3b = builder.add(h3, b3_broadcast);
+        auto a3 = builder.relu(h3b);
+        
+        auto output = builder.matmul(a3, w4);
+        auto b4_broadcast = builder.broadcast!(float, 0, vBatch)(b4, batchSize);
+        auto outputBias = builder.add(output, b4_broadcast);
         
         // Sigmoid activation to clamp output to [0, 1] range (RGB colors)
         return builder.sigmoid(outputBias);
@@ -155,8 +166,8 @@ class SceneMLP {
         writefln!"Loss: %.6f"(avgLoss);
         eval.backward();
         
-        optimizer.step([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
-        optimizer.zeroGrad([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
+        optimizer.step([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node, w4.node, b4.node]);
+        optimizer.zeroGrad([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node, w4.node, b4.node]);
         eval.cleanup();
     }
     
