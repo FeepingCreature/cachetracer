@@ -105,21 +105,10 @@ class SceneMLP {
         optimizer.zeroGrad([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
     }
     
-    // Predict single point
-    float predictSDF(Vec3 pos) {
-        float[3] posArray = [pos.x, pos.y, pos.z];
-        auto result = predict(posArray, 1);
-        return result[0];
-    }
-    
-    Vec3 predictColor(Vec3 pos) {
-        float[3] posArray = [pos.x, pos.y, pos.z];
-        auto result = predict(posArray, 1);
-        return Vec3(result[1], result[2], result[3]);
-    }
-    
-    // Batch prediction
-    private float[] predict(float[] positions, size_t batchSize) {
+    // Batch prediction - main interface
+    // Input: flat array [x1,y1,z1, x2,y2,z2, ...]
+    // Output: flat array [sdf1,r1,g1,b1, sdf2,r2,g2,b2, ...]
+    float[] predictBatch(float[] positions, size_t batchSize) {
         auto posParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(posParam, positions);
         
