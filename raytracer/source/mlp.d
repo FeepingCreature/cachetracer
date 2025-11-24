@@ -15,9 +15,247 @@ import scene;
 import camera;
 
 /**
- * MLP that learns to predict [r, g, b] from [x, y, z]
- * CPU handles raymarching - MLP only learns material/radiance
- * Uses positional encoding (Fourier features) for high-frequency details
+ * Two-stage MLP for faster rendering on low-end GPUs
+ * Stage 1 (coarse): Runs at low resolution, outputs compact state vectors
+ * Stage 2 (fine): Fragment shader, uses state + exact position for per-pixel color
+ */
+class TwoStageMLP {
+    Backend backend;
+    TypedBuilder builder;
+    
+    // Positional encoding config (shared between stages)
+    enum L = 6;
+    enum posEncSize = 3 * 2 * L;  // 36
+    
+    // State vector size (bottleneck between stages)
+    enum stateSize = 8;
+    
+    // Coarse network: 36 (pos enc) -> 128 -> 128 -> 8 (state vec)
+    enum v36 = value(posEncSize);
+    enum v128 = value(128);
+    enum v8 = value(stateSize);
+    enum vBatch = value("batch");
+    
+    // Coarse stage parameters
+    typeof(builder.parameter!(float, v36, v128)([posEncSize, 128], true)) coarse_w1;
+    typeof(builder.parameter!(float, v128)([128], true)) coarse_b1;
+    typeof(builder.parameter!(float, v128, v128)([128, 128], true)) coarse_w2;
+    typeof(builder.parameter!(float, v128)([128], true)) coarse_b2;
+    typeof(builder.parameter!(float, v128, v8)([128, stateSize], true)) coarse_w3;
+    typeof(builder.parameter!(float, v8)([stateSize], true)) coarse_b3;
+    
+    // Fine network: (8 state + 36 pos enc) = 44 -> 32 -> 3 (rgb)
+    enum v44 = value(stateSize + posEncSize);  // 44
+    enum v32 = value(32);
+    enum v3 = value(3);
+    
+    typeof(builder.parameter!(float, v44, v32)([44, 32], true)) fine_w1;
+    typeof(builder.parameter!(float, v32)([32], true)) fine_b1;
+    typeof(builder.parameter!(float, v32, v3)([32, 3], true)) fine_w2;
+    typeof(builder.parameter!(float, v3)([3], true)) fine_b2;
+    
+    SGD optimizer;
+    
+    this(Backend backend) {
+        this.backend = backend;
+        this.builder = TypedBuilder(backend);
+        
+        // Initialize coarse parameters
+        coarse_w1 = builder.parameter!(float, v36, v128)([posEncSize, 128], true);
+        coarse_b1 = builder.parameter!(float, v128)([128], true);
+        coarse_w2 = builder.parameter!(float, v128, v128)([128, 128], true);
+        coarse_b2 = builder.parameter!(float, v128)([128], true);
+        coarse_w3 = builder.parameter!(float, v128, v8)([128, stateSize], true);
+        coarse_b3 = builder.parameter!(float, v8)([stateSize], true);
+        
+        // Initialize fine parameters
+        fine_w1 = builder.parameter!(float, v44, v32)([44, 32], true);
+        fine_b1 = builder.parameter!(float, v32)([32], true);
+        fine_w2 = builder.parameter!(float, v32, v3)([32, 3], true);
+        fine_b2 = builder.parameter!(float, v3)([3], true);
+        
+        initializeWeights();
+        optimizer = new SGD(backend, 0.001f);
+    }
+    
+    void initializeWeights() {
+        import std.random : uniform;
+        import std.array : array;
+        import std.range : generate, take;
+        
+        auto genWeights(size_t n) {
+            return generate!(() => uniform(-0.1f, 0.1f)).take(n).array;
+        }
+        
+        // Coarse stage
+        builder.upload(coarse_w1, genWeights(posEncSize * 128));
+        builder.upload(coarse_b1, genWeights(128));
+        builder.upload(coarse_w2, genWeights(128 * 128));
+        builder.upload(coarse_b2, genWeights(128));
+        builder.upload(coarse_w3, genWeights(128 * stateSize));
+        builder.upload(coarse_b3, genWeights(stateSize));
+        
+        // Fine stage
+        builder.upload(fine_w1, genWeights(44 * 32));
+        builder.upload(fine_b1, genWeights(32));
+        builder.upload(fine_w2, genWeights(32 * 3));
+        builder.upload(fine_b2, genWeights(3));
+    }
+    
+    /**
+     * Apply positional encoding (shared helper)
+     */
+    static float[] applyPositionalEncoding(float[] positions, size_t batchSize) {
+        import std.math : PI, sin, cos;
+        
+        float[] encoded = new float[batchSize * posEncSize];
+        
+        foreach (i; 0 .. batchSize) {
+            float x = positions[i * 3 + 0];
+            float y = positions[i * 3 + 1];
+            float z = positions[i * 3 + 2];
+            
+            size_t outIdx = 0;
+            foreach (dim, coord; [x, y, z]) {
+                foreach (level; 0 .. L) {
+                    float freq = (1 << level) * PI;
+                    encoded[i * posEncSize + outIdx++] = sin(freq * coord);
+                    encoded[i * posEncSize + outIdx++] = cos(freq * coord);
+                }
+            }
+        }
+        
+        return encoded;
+    }
+    
+    /**
+     * Coarse forward pass: pos_enc → state vector
+     */
+    auto forwardCoarse(Input)(Input positions, size_t batchSize) {
+        auto h1 = builder.matmul(positions, coarse_w1);
+        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b1, batchSize);
+        auto h1b = builder.add(h1, b1_broadcast);
+        auto a1 = builder.relu(h1b);
+        
+        auto h2 = builder.matmul(a1, coarse_w2);
+        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b2, batchSize);
+        auto h2b = builder.add(h2, b2_broadcast);
+        auto a2 = builder.relu(h2b);
+        
+        auto state = builder.matmul(a2, coarse_w3);
+        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b3, batchSize);
+        return builder.add(state, b3_broadcast);  // No activation on state vector
+    }
+    
+    /**
+     * Fine forward pass: [state, pos_enc] → RGB
+     */
+    auto forwardFine(ConcatInput)(ConcatInput concatenated, size_t batchSize) {
+        auto h1 = builder.matmul(concatenated, fine_w1);
+        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b1, batchSize);
+        auto h1b = builder.add(h1, b1_broadcast);
+        auto a1 = builder.relu(h1b);
+        
+        auto output = builder.matmul(a1, fine_w2);
+        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b2, batchSize);
+        auto outputBias = builder.add(output, b2_broadcast);
+        
+        return builder.sigmoid(outputBias);
+    }
+    
+    /**
+     * End-to-end forward pass (for training)
+     */
+    auto forward(Input)(Input positions, size_t batchSize) {
+        auto state = forwardCoarse(positions, batchSize);
+        // In training, we'll concatenate state with positions for fine stage
+        // For now, return just coarse output for testing
+        return state;
+    }
+    
+    /**
+     * Train both stages end-to-end
+     */
+    void train(float[] positions, float[] targets, size_t batchSize) {
+        auto encoded = applyPositionalEncoding(positions, batchSize);
+        
+        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
+        builder.upload(posParam, encoded);
+        
+        // Coarse stage
+        auto state = forwardCoarse(posParam, batchSize);
+        
+        // Concatenate state with position encoding for fine stage (all on GPU!)
+        auto concatenated = builder.concat!1(state, posParam);  // (batch, 8+36=44)
+        
+        auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
+        builder.upload(targetParam, targets);
+        
+        auto pred = forwardFine(concatenated, batchSize);
+        auto diff = builder.sub(pred, targetParam);
+        auto squaredError = builder.mul(diff, diff);
+        
+        auto eval = new Evaluator(backend, squaredError.node);
+        auto lossView = eval.materialize();
+        auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+        
+        float totalLoss = 0.0f;
+        foreach (l; lossData)
+            totalLoss += l;
+        float avgLoss = totalLoss / lossData.length;
+        writefln!"Loss: %.6f"(avgLoss);
+        
+        eval.backward();
+        
+        auto params = [
+            coarse_w1.node, coarse_b1.node, coarse_w2.node, coarse_b2.node, coarse_w3.node, coarse_b3.node,
+            fine_w1.node, fine_b1.node, fine_w2.node, fine_b2.node
+        ];
+        optimizer.step(params);
+        optimizer.zeroGrad(params);
+        eval.cleanup();
+    }
+    
+    /**
+     * Predict state vectors at coarse resolution (for rendering)
+     */
+    float[] predictCoarse(float[] positions, size_t batchSize) {
+        auto encoded = applyPositionalEncoding(positions, batchSize);
+        
+        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
+        builder.upload(posParam, encoded);
+        
+        auto state = forwardCoarse(posParam, batchSize);
+        auto eval = new Evaluator(backend, state.node);
+        auto resultView = eval.materialize();
+        
+        auto bytes = backend.download(resultView.buffer, batchSize * stateSize * float.sizeof);
+        eval.cleanup();
+        return cast(float[])bytes;
+    }
+    
+    /**
+     * Get fine stage weights for shader generation
+     */
+    auto getFineWeights() {
+        struct FineWeights {
+            float[] w1;  // 44x32
+            float[] b1;  // 32
+            float[] w2;  // 32x3
+            float[] b2;  // 3
+        }
+        
+        FineWeights weights;
+        weights.w1 = builder.download(fine_w1);
+        weights.b1 = builder.download(fine_b1);
+        weights.w2 = builder.download(fine_w2);
+        weights.b2 = builder.download(fine_b2);
+        return weights;
+    }
+}
+
+/**
+ * Original single-stage MLP (kept for backwards compatibility)
  */
 class SceneMLP {
     Backend backend;

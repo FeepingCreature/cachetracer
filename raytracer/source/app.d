@@ -156,8 +156,94 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
 }
 
 /**
- * Render entire frame using MLP colors + CPU raymarching
- * Much faster: CPU does coherent raymarching, MLP only evaluates color once per pixel
+ * Two-stage rendering: coarse MLP at low res, fine shader per-pixel
+ * Stage 1: CPU raymarches at low res, MLP outputs state vectors
+ * Stage 2: TODO - fragment shader with inline fine MLP
+ */
+void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels) {
+    // For now, just render coarse tiles as a proof of concept
+    // TODO: Next step is to add fragment shader with fine MLP
+    
+    enum coarseRes = 64;  // Fixed coarse resolution
+    
+    // Camera setup
+    float yawRad = camera.yaw * PI / 180.0f;
+    float pitchRad = camera.pitch * PI / 180.0f;
+    
+    Vec3 forward = Vec3(
+        cos(pitchRad) * cos(yawRad),
+        sin(pitchRad),
+        cos(pitchRad) * sin(yawRad)
+    );
+    
+    Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
+    Vec3 up = right.cross(forward);
+    Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
+    
+    float fov = 90.0f;
+    float fovScale = tan(fov * PI / 180.0f / 2.0f);
+    float aspectRatio = cast(float)width / cast(float)height;
+    
+    // Coarse pass: raymarch at low resolution to get average positions per tile
+    float[] coarsePositions = new float[coarseRes * coarseRes * 3];
+    int coarseHits = 0;
+    
+    foreach (ty; 0 .. coarseRes) {
+        foreach (tx; 0 .. coarseRes) {
+            // Sample center of tile
+            float u = (cast(float)tx / cast(float)coarseRes) * 2.0f - 1.0f;
+            float v = (cast(float)ty / cast(float)coarseRes) * 2.0f - 1.0f;
+            u *= aspectRatio;
+            v = -v;
+            
+            Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
+            float t = raymarch(scene, ro, rd);
+            
+            int idx = (ty * coarseRes + tx) * 3;
+            if (t > 0.0f) {
+                Vec3 hitPos = ro + rd * t;
+                coarsePositions[idx + 0] = hitPos.x;
+                coarsePositions[idx + 1] = hitPos.y;
+                coarsePositions[idx + 2] = hitPos.z;
+                coarseHits++;
+            } else {
+                // Sky - use far point
+                Vec3 farPos = ro + rd * 100.0f;
+                coarsePositions[idx + 0] = farPos.x;
+                coarsePositions[idx + 1] = farPos.y;
+                coarsePositions[idx + 2] = farPos.z;
+            }
+        }
+    }
+    
+    // Predict state vectors for all coarse tiles
+    auto stateVectors = mlp.predictCoarse(coarsePositions, coarseRes * coarseRes);
+    
+    // For now, just visualize the state vectors as colors (debug view)
+    // TODO: Next step - use state vectors in fragment shader with fine MLP
+    
+    // Fill pixel buffer by upsampling coarse state vectors
+    foreach (y; 0 .. height) {
+        foreach (x; 0 .. width) {
+            // Map pixel to coarse tile
+            int tx = (x * coarseRes) / width;
+            int ty = (y * coarseRes) / height;
+            
+            int stateIdx = (ty * coarseRes + tx) * 8;
+            
+            int flippedY = height - 1 - y;
+            int pixelIdx = (flippedY * width + x) * 3;
+            
+            // Visualize first 3 channels of state vector as RGB (debug)
+            pixels[pixelIdx + 0] = cast(ubyte)((stateVectors[stateIdx + 0] * 0.5f + 0.5f) * 255.0f);
+            pixels[pixelIdx + 1] = cast(ubyte)((stateVectors[stateIdx + 1] * 0.5f + 0.5f) * 255.0f);
+            pixels[pixelIdx + 2] = cast(ubyte)((stateVectors[stateIdx + 2] * 0.5f + 0.5f) * 255.0f);
+        }
+    }
+}
+
+/**
+ * Render entire frame using MLP colors + CPU raymarching (original single-stage)
  */
 void renderFrameMLP(SceneMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels) {
     // Camera setup
@@ -410,10 +496,10 @@ void main()
     int frameCount = 0;
     double fpsTime = lastTime;
     
-    // Initialize MLP
-    writeln("Initializing neural network...");
-    auto backend = new GLBackend(useExistingContext: true);  // GPU acceleration!
-    auto mlp = new SceneMLP(backend);
+    // Initialize MLP (two-stage for performance)
+    writeln("Initializing two-stage neural network...");
+    auto backend = new GLBackend(useExistingContext: true);
+    auto twoStageMLP = new TwoStageMLP(backend);
     bool useMLPRendering = false;  // Start with ground truth
     
     writeln("Controls: Left Click to capture mouse, WASD to move, Space/Shift for up/down, ESC to exit");
@@ -450,10 +536,10 @@ void main()
         glfwGetFramebufferSize(window, &width, &height);
         glViewport(0, 0, width, height);
         
-        // Train MLP on hit point colors from current view (more samples = better learning)
+        // Train two-stage MLP on hit point colors from current view
         float[] trainPos, trainTargets;
         TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 2048, trainPos, trainTargets);
-        mlp.train(trainPos, trainTargets, 2048);
+        twoStageMLP.train(trainPos, trainTargets, 2048);
         
         // Allocate pixel buffer
         ubyte[] pixels = new ubyte[width * height * 3];
@@ -461,7 +547,7 @@ void main()
         // Render (use global flag for mode selection)
         useMLPRendering = g_useMLPRendering;
         if (useMLPRendering) {
-            renderFrameMLP(mlp, scene, state.camera, width, height, pixels);
+            renderFrameTwoStage(twoStageMLP, scene, state.camera, width, height, pixels);
         } else {
             renderFrameGroundTruth(scene, state.camera, width, height, pixels);
         }
