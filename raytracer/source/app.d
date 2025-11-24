@@ -111,8 +111,8 @@ extern(C) void mouseButtonCallback(GLFWwindow* window, int button, int action, i
     auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
     if (state is null) return;
     
-    // Toggle mouse capture on left click
-    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
+    // Toggle mouse capture on left click (button 0 = left button)
+    if (button == GLFW_MOUSE_BUTTON_1 && action == GLFW_PRESS) {
         state.mouseCaptured = !state.mouseCaptured;
         
         if (state.mouseCaptured) {
