@@ -162,6 +162,21 @@ class GLBackend : Backend
         freeList.clear();
     }
     
+    /**
+     * Get the OpenGL buffer handle for a BufferID.
+     * Useful for interoperating with other OpenGL code.
+     * 
+     * Params:
+     *   buffer = BufferID to get GL handle for
+     * 
+     * Returns: OpenGL buffer handle (GLuint)
+     */
+    GLuint getGLHandle(BufferID buffer)
+    {
+        assert(buffer.id in bufferMap, "Buffer ID not found in bufferMap");
+        return bufferMap[buffer.id];
+    }
+    
     void upload(BufferID buffer, const ubyte[] data)
     {
         import gl;
