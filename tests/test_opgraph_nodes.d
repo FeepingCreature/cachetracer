@@ -494,6 +494,102 @@ static foreach (backendName; ["CPU", "GL"])
         backend.free(outputBuffer);
     }
 
+    @("SliceNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create 2x4 input: [[1, 2, 3, 4], [5, 6, 7, 8]]
+        auto inputBuffer = backend.allocate(8 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f]);
+        
+        // Slice along axis 1 (columns): [:, 1:3] -> [[2, 3], [6, 7]]
+        auto outputBuffer = backend.allocate(4 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [2UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        
+        auto sliceNode = new SliceNode(1, 1, 2);  // axis=1, start=1, count=2
+        sliceNode.forward(backend, outputView, [inputView]);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 4 * float.sizeof);
+        
+        // Expected: [[2, 3], [6, 7]]
+        result[0].should.be.approximately(2.0f, error=1e-5);
+        result[1].should.be.approximately(3.0f, error=1e-5);
+        result[2].should.be.approximately(6.0f, error=1e-5);
+        result[3].should.be.approximately(7.0f, error=1e-5);
+        
+        backend.free(inputBuffer);
+        backend.free(outputBuffer);
+    }
+
+    @("SliceNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create 2x4 input shape for backward
+        auto inputBuffer = backend.allocate(8 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f]);
+        
+        // Gradient output shape 2x2 (sliced region)
+        auto gradOutputBuffer = backend.allocate(4 * float.sizeof);
+        auto gradOutputView = TensorView(gradOutputBuffer, [2UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(gradOutputBuffer, [10.0f, 20.0f, 30.0f, 40.0f]);
+        
+        // Gradient input shape 2x4 (full size)
+        auto gradInputBuffer = backend.allocate(8 * float.sizeof);
+        auto gradInputView = TensorView(gradInputBuffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+        
+        auto sliceNode = new SliceNode(1, 1, 2);  // axis=1, start=1, count=2
+        sliceNode.backward(backend, [gradInputView], gradOutputView, [inputView]);
+        
+        auto result = cast(float[])backend.download(gradInputBuffer, 8 * float.sizeof);
+        
+        // Gradient should be zero everywhere except sliced region [:, 1:3]
+        // Expected: [[0, 10, 20, 0], [0, 30, 40, 0]]
+        result[0].should.be.approximately(0.0f, error=1e-5);   // [0, 0]
+        result[1].should.be.approximately(10.0f, error=1e-5);  // [0, 1]
+        result[2].should.be.approximately(20.0f, error=1e-5);  // [0, 2]
+        result[3].should.be.approximately(0.0f, error=1e-5);   // [0, 3]
+        result[4].should.be.approximately(0.0f, error=1e-5);   // [1, 0]
+        result[5].should.be.approximately(30.0f, error=1e-5);  // [1, 1]
+        result[6].should.be.approximately(40.0f, error=1e-5);  // [1, 2]
+        result[7].should.be.approximately(0.0f, error=1e-5);   // [1, 3]
+        
+        backend.free(inputBuffer);
+        backend.free(gradOutputBuffer);
+        backend.free(gradInputBuffer);
+    }
+
+    @("SliceNode axis 0 slice with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create 3x2 input: [[1, 2], [3, 4], [5, 6]]
+        auto inputBuffer = backend.allocate(6 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+        
+        // Slice along axis 0 (rows): [1:2, :] -> [[3, 4]]
+        auto outputBuffer = backend.allocate(2 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [1UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
+        
+        auto sliceNode = new SliceNode(0, 1, 1);  // axis=0, start=1, count=1
+        sliceNode.forward(backend, outputView, [inputView]);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 2 * float.sizeof);
+        
+        // Expected: [[3, 4]]
+        result[0].should.be.approximately(3.0f, error=1e-5);
+        result[1].should.be.approximately(4.0f, error=1e-5);
+        
+        backend.free(inputBuffer);
+        backend.free(outputBuffer);
+    }
+
     @("MatMulNode batched forward pass with " ~ backendName ~ " backend")
     unittest
     {
