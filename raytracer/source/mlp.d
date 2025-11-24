@@ -50,7 +50,7 @@ class SceneMLP {
         b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
-        optimizer = new SGD(backend, 0.001f);
+        optimizer = new SGD(backend, 0.00001f);  // Much lower learning rate
     }
     
     void initializeWeights() {
@@ -84,7 +84,10 @@ class SceneMLP {
         
         auto output = builder.matmul(a2, w3);
         auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(b3, batchSize);
-        return builder.add(output, b3_broadcast);
+        auto outputBias = builder.add(output, b3_broadcast);
+        
+        // Sigmoid activation to clamp output to [0, 1] range (RGB colors)
+        return builder.sigmoid(outputBias);
     }
     
     // Train on samples: positions (N, 3) -> targets (N, 3)
@@ -97,15 +100,18 @@ class SceneMLP {
         
         auto pred = forward(posParam, batchSize);
         auto diff = builder.sub(pred, targetParam);
-        auto loss = builder.mul(diff, diff);
+        auto squaredError = builder.mul(diff, diff);
         
-        auto eval = new Evaluator(backend, loss.node);
+        auto eval = new Evaluator(backend, squaredError.node);
         auto lossView = eval.materialize();
         auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+        
+        // Average the loss (MSE = mean squared error)
         float totalLoss = 0.0f;
         foreach (l; lossData)
             totalLoss += l;
-        writefln!"Loss: %s"(totalLoss);
+        float avgLoss = totalLoss / lossData.length;
+        writefln!"Loss: %.6f"(avgLoss);
         eval.backward();
         
         optimizer.step([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
