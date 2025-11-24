@@ -103,13 +103,12 @@ class GLBackend : Backend
     
     void free(BufferID buffer)
     {
-        if (buffer.id in bufferMap)
-        {
-            // Add to freelist instead of deleting GL buffer
-            size_t size = bufferSizes[buffer.id];
-            freeList[size] ~= buffer;
-            // Note: GL buffer remains allocated in bufferMap for reuse
-        }
+        assert(buffer.id in bufferMap, "Buffer ID must be in bufferMap");
+        
+        // Add to freelist instead of deleting GL buffer
+        size_t size = bufferSizes[buffer.id];
+        freeList[size] ~= buffer;
+        // Note: GL buffer remains allocated in bufferMap for reuse
     }
     
     /**
@@ -125,14 +124,13 @@ class GLBackend : Backend
         {
             foreach (buffer; bufferList)
             {
-                if (buffer.id in bufferMap)
-                {
-                    GLuint glBuffer = bufferMap[buffer.id];
-                    glDeleteBuffers(1, &glBuffer);
-                    bufferMap.remove(buffer.id);
-                    bufferSizes.remove(buffer.id);
-                    context.checkError();
-                }
+                assert(buffer.id in bufferMap, "Buffer ID must be in bufferMap");
+                
+                GLuint glBuffer = bufferMap[buffer.id];
+                glDeleteBuffers(1, &glBuffer);
+                bufferMap.remove(buffer.id);
+                bufferSizes.remove(buffer.id);
+                context.checkError();
             }
         }
         freeList.clear();
