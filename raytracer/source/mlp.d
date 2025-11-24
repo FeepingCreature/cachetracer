@@ -69,19 +69,19 @@ class SceneMLP {
     }
     
     // Forward pass
-    auto forward(Input)(Input positions) {
+    auto forward(Input)(Input positions, size_t batchSize) {
         auto h1 = builder.matmul(positions, w1);
-        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(b1);
+        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(b1, batchSize);
         auto h1b = builder.add(h1, b1_broadcast);
         auto a1 = builder.relu(h1b);
         
         auto h2 = builder.matmul(a1, w2);
-        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(b2);
+        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(b2, batchSize);
         auto h2b = builder.add(h2, b2_broadcast);
         auto a2 = builder.relu(h2b);
         
         auto output = builder.matmul(a2, w3);
-        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(b3);
+        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(b3, batchSize);
         return builder.add(output, b3_broadcast);
     }
     
@@ -93,7 +93,7 @@ class SceneMLP {
         auto targetParam = builder.parameter!(float, vBatch, v4)([batchSize, 4], false);
         builder.upload(targetParam, targets);
         
-        auto pred = forward(posParam);
+        auto pred = forward(posParam, batchSize);
         auto diff = builder.sub(pred, targetParam);
         auto loss = builder.mul(diff, diff);
         
@@ -123,7 +123,7 @@ class SceneMLP {
         auto posParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(posParam, positions);
         
-        auto pred = forward(posParam);
+        auto pred = forward(posParam, batchSize);
         auto eval = new Evaluator(backend, pred.node);
         auto resultView = eval.materialize();
         
