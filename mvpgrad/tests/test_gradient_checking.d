@@ -294,6 +294,47 @@ static foreach (backendName; ["CPU", "GL"])
         a.cleanup(backend);
     }
 
+    @("Gradient checking - Broadcast with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
+        
+        scope backend = createBackendForGradCheck(backendName);
+        
+        // Create graph: loss = broadcast(a, axis=0, size=3)^2
+        // a: [2] -> broadcast to [3, 2] -> square
+        auto aBuffer = backend.allocate(2 * float.sizeof);
+        auto aGradBuffer = backend.allocate(2 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL].idup, [1UL].idup, 0, float.sizeof);
+        auto aGradView = TensorView(aGradBuffer, [2UL].idup, [1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [1.5f, 2.5f]);
+        backend.zero(aGradView);
+        auto a = new ParameterNode(aView, aGradView);
+        
+        // Build graph: broadcast(a)^2
+        auto broadcast = new BroadcastNode(0, 3);  // [2] -> [3, 2]
+        broadcast.inputs = [a];
+        auto square = new MulNode();
+        square.inputs = [broadcast, broadcast];
+        
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+        
+        auto aGrad = cast(float[])backend.download(aGradBuffer, 2 * float.sizeof);
+        
+        // Check numerical gradients
+        foreach (i; 0 .. 2)
+        {
+            float numGrad = numericalGradient(backend, a, square, i);
+            aGrad[i].should.be.approximately(numGrad, error=0.1);
+        }
+        
+        backend.free(aBuffer);
+        backend.free(aGradBuffer);
+    }
+
     @("Gradient checking - MatMul with " ~ backendName ~ " backend")
     unittest
     {

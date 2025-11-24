@@ -105,6 +105,37 @@ auto z = builder.div(x, y);     // x / y
 
 All binary ops require matching shapes (checked at compile time).
 
+### Broadcasting
+
+Add a new dimension to a tensor by broadcasting:
+
+```d
+// Broadcast a bias vector across a batch
+enum v4 = value(4), v3 = value(3);
+
+auto batch = builder.parameter!(float, v4, v3)([4, 3]);  // (4, 3) - batch of 4
+auto bias = builder.parameter!(float, v3)([3]);          // (3,) - bias vector
+
+// Broadcast bias from (3,) to (4, 3) by inserting dimension at axis 0
+auto bias_broadcast = builder.broadcast!(float, 0, v4)(bias);  // (4, 3)
+
+// Now shapes match - can add element-wise
+auto result = builder.add(batch, bias_broadcast);  // (4, 3)
+```
+
+The broadcast operation inserts a new dimension at the specified axis and repeats the data along that dimension. This is useful for adding biases, normalizing batches, etc.
+
+**Syntax**: `broadcast!(T, axis, NewSize)(input)`
+- `T` - element type (e.g., `float`)
+- `axis` - where to insert the new dimension (0 = first dimension)
+- `NewSize` - compile-time size of the new dimension (a `Value`)
+- `input` - tensor to broadcast
+
+**Example shapes**:
+- `broadcast!(float, 0, v4)` on `(3,)` → `(4, 3)` (insert 4 at front)
+- `broadcast!(float, 1, v4)` on `(3,)` → `(3, 4)` (insert 4 at end)
+- `broadcast!(float, 1, v4)` on `(2, 3)` → `(2, 4, 3)` (insert 4 in middle)
+
 ### Matrix Operations
 
 ```d

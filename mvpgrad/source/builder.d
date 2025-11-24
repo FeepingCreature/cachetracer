@@ -12,6 +12,9 @@ import std.meta;
 
 enum isValue(alias v) = is(typeof(v) == Value);
 
+// Helper to insert a type at a specific position in a type sequence
+alias InsertAt(size_t index, alias v, Args...) = AliasSeq!(Args[0..index], v, Args[index..$]);
+
 struct TypedNode(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
@@ -196,6 +199,28 @@ struct TypedBuilder
         node.inputs = [a.node, b.node];
         return TypedNode!(T, M, N)(node, [a.dims[0], b.dims[1]]);
     }
+    
+    // Broadcast - insert a new dimension with specified size
+    // Example: broadcast(<Y>, axis=0, N) -> <N, Y>
+    auto broadcast(T, size_t axis, Value N, Shapes...)(
+        TypedNode!(T, Shapes) input)
+    {
+        auto node = new BroadcastNode(axis, N.coefficient);
+        node.inputs = [input.node];
+        
+        // Build output dimensions: insert N at axis position
+        size_t[Shapes.length + 1] outputDims;
+        static foreach (i; 0 .. axis)
+            outputDims[i] = input.dims[i];
+        outputDims[axis] = N.coefficient;
+        static foreach (i; axis .. Shapes.length)
+            outputDims[i + 1] = input.dims[i];
+        
+        // Build output shape type: insert N at axis position
+        alias OutputShapes = InsertAt!(axis, N, Shapes);
+        
+        return TypedNode!(T, OutputShapes)(node, outputDims);
+    }
 }
 
 @("TypedBuilder parameter creation")
@@ -266,4 +291,53 @@ unittest
         auto b = builder.parameter!(float, v20)([20]);
         auto c = builder.add(a, b);  // ERROR: shapes don't match
     }));
+}
+
+@("TypedBuilder broadcast operation")
+unittest
+{
+    import evaluator : Evaluator;
+    import dshould;
+    
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
+    
+    // Example: Add bias to batch
+    // a: <4, 3> (batch of 4, features of 3)
+    // b: <3> (bias vector)
+    // Want: a + broadcast(b, axis=0, size=4) -> <4, 3>
+    
+    enum v4 = value(4);
+    enum v3 = value(3);
+    
+    auto a = builder.parameter!(float, v4, v3)([4, 3], false);
+    auto b = builder.parameter!(float, v3)([3], false);
+    
+    builder.upload(a, [
+        1.0f, 2.0f, 3.0f,
+        4.0f, 5.0f, 6.0f,
+        7.0f, 8.0f, 9.0f,
+        10.0f, 11.0f, 12.0f
+    ]);
+    builder.upload(b, [100.0f, 200.0f, 300.0f]);
+    
+    // Broadcast b from <3> to <4, 3>
+    auto b_broadcast = builder.broadcast!(float, 0, v4)(b);
+    
+    // Add: a + b_broadcast
+    auto result = builder.add(a, b_broadcast);
+    
+    // Execute
+    auto eval = new Evaluator(backend, result.node);
+    auto output = eval.materialize();
+    
+    auto resultData = cast(float[])backend.download(output.buffer, 12 * float.sizeof);
+    
+    // Each row should have bias added
+    resultData.should.equal([
+        101.0f, 202.0f, 303.0f,
+        104.0f, 205.0f, 306.0f,
+        107.0f, 208.0f, 309.0f,
+        110.0f, 211.0f, 312.0f
+    ]);
 }

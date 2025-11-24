@@ -590,6 +590,64 @@ static foreach (backendName; ["CPU", "GL"])
         backend.free(outputBuffer);
     }
 
+    @("BroadcastNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create 1D input: [1, 2, 3]
+        auto inputBuffer = backend.allocate(3 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f]);
+        
+        // Broadcast to 2x3 (insert dimension at axis 0)
+        auto outputBuffer = backend.allocate(6 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        
+        auto broadcastNode = new BroadcastNode(0, 2);  // axis=0, newSize=2
+        broadcastNode.forward(backend, outputView, [inputView]);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 6 * float.sizeof);
+        
+        // Expected: [[1, 2, 3], [1, 2, 3]] (input repeated along axis 0)
+        result.should.equal([1.0f, 2.0f, 3.0f, 1.0f, 2.0f, 3.0f]);
+        
+        backend.free(inputBuffer);
+        backend.free(outputBuffer);
+    }
+
+    @("BroadcastNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create 1D input: [1, 2, 3]
+        auto inputBuffer = backend.allocate(3 * float.sizeof);
+        auto inputView = TensorView(inputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(inputBuffer, [1.0f, 2.0f, 3.0f]);
+        
+        // Gradient output shape 2x3 (broadcasted shape)
+        auto gradOutputBuffer = backend.allocate(6 * float.sizeof);
+        auto gradOutputView = TensorView(gradOutputBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(gradOutputBuffer, [10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f]);
+        
+        // Gradient input shape 3 (original shape)
+        auto gradInputBuffer = backend.allocate(3 * float.sizeof);
+        auto gradInputView = TensorView(gradInputBuffer, [3UL].idup, [1UL].idup, 0, float.sizeof);
+        
+        auto broadcastNode = new BroadcastNode(0, 2);
+        broadcastNode.backward(backend, [gradInputView], gradOutputView, []);
+        
+        auto result = cast(float[])backend.download(gradInputBuffer, 3 * float.sizeof);
+        
+        // Gradient should sum along broadcast axis: [10+40, 20+50, 30+60] = [50, 70, 90]
+        result.should.equal([50.0f, 70.0f, 90.0f]);
+        
+        backend.free(inputBuffer);
+        backend.free(gradOutputBuffer);
+        backend.free(gradInputBuffer);
+    }
+
     @("MatMulNode batched forward pass with " ~ backendName ~ " backend")
     unittest
     {

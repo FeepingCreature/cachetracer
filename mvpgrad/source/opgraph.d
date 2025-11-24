@@ -588,6 +588,50 @@ class SigmoidNode : OpNode  // output = 1 / (1 + exp(-input))
     }
 }
 
+class BroadcastNode : OpNode  // output = broadcast(input, axis, newSize)
+{
+    size_t axis;
+    size_t newSize;
+    
+    this(size_t axis, size_t newSize)
+    {
+        this.axis = axis;
+        this.newSize = newSize;
+    }
+    
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Broadcast requires 1 input");
+        backend.broadcast(output, inputValues[0], axis);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Broadcast has 1 input");
+        // Sum along the broadcast axis to get gradient for input
+        backend.sum(gradInputs[0], gradOutput, axis);
+    }
+    
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Broadcast requires 1 input");
+        auto input = inputValues[0];
+        assert(axis <= input.dims.length, "Axis out of bounds");
+        
+        // Insert new dimension at axis position
+        size_t[] outputDims = input.dims[0..axis].dup ~ newSize ~ input.dims[axis..$].dup;
+        return outputDims;
+    }
+}
+
 class SliceNode : OpNode  // output = input[..., start:start+count, ...] along axis
 {
     size_t axis;
