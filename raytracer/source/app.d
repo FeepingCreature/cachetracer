@@ -485,7 +485,7 @@ void main()
     
     // Initialize MLP
     writeln("Initializing neural network...");
-    auto backend = new GLBackend();  // GPU acceleration!
+    auto backend = new GLBackend(useExistingContext: true);  // GPU acceleration!
     auto mlp = new SceneMLP(backend);
     bool useMLPRendering = false;  // Start with ground truth
     

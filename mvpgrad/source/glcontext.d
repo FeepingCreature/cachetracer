@@ -54,9 +54,46 @@ shared static ~this()
 class GLContext
 {
     private EGLContext context;
+    private bool usingExternalContext;
     
-    this()
+    /**
+     * Create a new EGL context, or use an existing GL context.
+     * 
+     * Params:
+     *   useExisting = If true, assumes a valid GL context is already current
+     *                 and skips EGL context creation. Useful when a window
+     *                 library (GLFW, SDL) has already created a context.
+     */
+    this(bool useExisting = false)
     {
+        if (useExisting)
+        {
+            // Use existing GL context - just verify it's valid
+            usingExternalContext = true;
+            context = null;
+            
+            // Verify we have a current context by checking GL version
+            auto versionPtr = glGetString(GL_VERSION);
+            if (versionPtr is null)
+            {
+                throw new Exception("No OpenGL context is current. Cannot use existing context.");
+            }
+            
+            // Optional: verify compute shader support
+            GLint major, minor;
+            glGetIntegerv(GL_MAJOR_VERSION, &major);
+            glGetIntegerv(GL_MINOR_VERSION, &minor);
+            
+            if (major < 4 || (major == 4 && minor < 3))
+            {
+                throw new Exception(format!"Existing OpenGL context version %d.%d is too old. Need 4.3+"(major, minor));
+            }
+            
+            return;
+        }
+        
+        // Create new EGL context (original behavior)
+        usingExternalContext = false;
         // Serialize context creation to avoid driver race conditions
         synchronized
         {
@@ -114,7 +151,7 @@ class GLContext
     
     ~this()
     {
-        if (context !is null)
+        if (!usingExternalContext && context !is null)
         {
             eglDestroyContext(globalDisplay, context);
         }

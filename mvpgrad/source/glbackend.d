@@ -24,9 +24,17 @@ class GLBackend : Backend
     // Shader cache: cache key -> compiled shader
     private ComputeShader[string] shaderCache;
     
-    this()
+    /**
+     * Create an OpenGL backend.
+     * 
+     * Params:
+     *   useExistingContext = If true, uses an existing GL context instead of
+     *                        creating a new EGL context. Useful when a window
+     *                        library (GLFW, SDL) has already created a context.
+     */
+    this(bool useExistingContext = false)
     {
-        context = new GLContext();
+        context = new GLContext(useExistingContext);
     }
 
     ~this()
