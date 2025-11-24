@@ -19,6 +19,14 @@ import gl;
 import vec3;
 import scene;
 
+// Window state (replaces __gshared globals)
+struct WindowState {
+    Camera camera;
+    double lastX = 400.0;
+    double lastY = 300.0;
+    bool firstMouse = true;
+}
+
 // Camera for first-person controls
 struct Camera {
     float[3] position = [0.0f, 2.0f, 5.0f];
@@ -69,25 +77,22 @@ struct Camera {
     }
 }
 
-// Global state for mouse handling
-__gshared Camera camera;
-__gshared double lastX = 400.0;
-__gshared double lastY = 300.0;
-__gshared bool firstMouse = true;
-
 extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) nothrow {
-    if (firstMouse) {
-        lastX = xpos;
-        lastY = ypos;
-        firstMouse = false;
+    auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
+    if (state is null) return;
+    
+    if (state.firstMouse) {
+        state.lastX = xpos;
+        state.lastY = ypos;
+        state.firstMouse = false;
     }
     
-    double xoffset = xpos - lastX;
-    double yoffset = ypos - lastY;
-    lastX = xpos;
-    lastY = ypos;
+    double xoffset = xpos - state.lastX;
+    double yoffset = ypos - state.lastY;
+    state.lastX = xpos;
+    state.lastY = ypos;
     
-    camera.processMouse(xoffset, yoffset);
+    state.camera.processMouse(xoffset, yoffset);
 }
 
 extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) nothrow {
@@ -245,6 +250,11 @@ void main()
     }
     
     glfwMakeContextCurrent(window);
+    
+    // Create window state and attach to window
+    auto state = new WindowState();
+    glfwSetWindowUserPointer(window, cast(void*)state);
+    
     glfwSetCursorPosCallback(window, &mouseCallback);
     glfwSetKeyCallback(window, &keyCallback);
     
@@ -339,7 +349,7 @@ void main()
         }
         
         // Process input
-        camera.processKeyboard(window, deltaTime);
+        state.camera.processKeyboard(window, deltaTime);
         
         // Get window size
         int width, height;
@@ -350,7 +360,7 @@ void main()
         ubyte[] pixels = new ubyte[width * height * 3];
         
         // Render on CPU
-        renderFrame(scene, &camera, width, height, pixels);
+        renderFrame(scene, &state.camera, width, height, pixels);
         
         // Upload to texture
         glBindTexture(GL_TEXTURE_2D, texture);
