@@ -3,6 +3,8 @@
  */
 module mlp;
 
+import std.stdio;
+
 import vec3;
 import backend;
 import builder;
@@ -98,7 +100,12 @@ class SceneMLP {
         auto loss = builder.mul(diff, diff);
         
         auto eval = new Evaluator(backend, loss.node);
-        eval.materialize();
+        auto lossView = eval.materialize();
+        auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+        float totalLoss = 0.0f;
+        foreach (l; lossData)
+            totalLoss += l;
+        writefln!"Loss: %s"(totalLoss);
         eval.backward();
         
         optimizer.step([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
