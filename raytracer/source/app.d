@@ -114,65 +114,6 @@ float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
 }
 
 /**
- * Batched raymarch using MLP - evaluates all rays in parallel
- * Returns array of hit distances (-1 for no hit)
- */
-float[] raymarchMLPBatched(SceneMLP mlp, Vec3[] rayOrigins, Vec3[] rayDirs, int numRays, float maxDist = 100.0f) {
-    float[] distances = new float[numRays];
-    float[] currentT = new float[numRays];
-    bool[] active = new bool[numRays];
-    float[] positions = new float[](numRays * 4);
-    int[] activeIndices = new int[](numRays);
-    
-    // Initialize all rays
-    foreach (i; 0 .. numRays) {
-        currentT[i] = 0.0f;
-        active[i] = true;
-        distances[i] = -1.0f;
-    }
-    
-    // Raymarch iterations
-    foreach (iter; 0 .. 100) {
-        // Build batch of current positions for active rays
-        int j = 0;
-        foreach (i; 0 .. numRays) {
-            if (active[i]) {
-                Vec3 pos = rayOrigins[i] + rayDirs[i] * currentT[i];
-                positions[j * 3 + 0] = pos.x;
-                positions[j * 3 + 1] = pos.y;
-                positions[j * 3 + 2] = pos.z;
-                activeIndices[j] = i;
-                j++;
-            }
-        }
-        
-        if (j == 0) break;  // All rays done
-        
-        // Evaluate SDF for all active positions in one batch
-        auto results = mlp.predictBatch(positions[0 .. j * 3], j);
-        
-        // Update ray positions based on SDF values
-        foreach (k, idx; activeIndices[0 .. j]) {
-            float sdf = results[k * 4 + 0];  // First component is SDF
-            
-            if (sdf < 0.001f) {
-                // Hit!
-                distances[idx] = currentT[idx];
-                active[idx] = false;
-            } else if (currentT[idx] > maxDist) {
-                // Miss
-                active[idx] = false;
-            } else {
-                // Step forward
-                currentT[idx] += sdf;
-            }
-        }
-    }
-    
-    return distances;
-}
-
-/**
  * Render a single pixel (ground truth)
  */
 Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, int x, int y) {
@@ -215,13 +156,10 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
 }
 
 /**
- * Render entire frame using batched MLP raymarching
+ * Render entire frame using MLP colors + CPU raymarching
+ * Much faster: CPU does coherent raymarching, MLP only evaluates color once per pixel
  */
-void renderFrameMLP(SceneMLP mlp, Camera camera, int width, int height, ubyte[] pixels) {
-    int numRays = width * height;
-    Vec3[] rayOrigins = new Vec3[numRays];
-    Vec3[] rayDirs = new Vec3[numRays];
-    
+void renderFrameMLP(SceneMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels) {
     // Camera setup
     float yawRad = camera.yaw * PI / 180.0f;
     float pitchRad = camera.pitch * PI / 180.0f;
@@ -240,11 +178,13 @@ void renderFrameMLP(SceneMLP mlp, Camera camera, int width, int height, ubyte[] 
     float fovScale = tan(fov * PI / 180.0f / 2.0f);
     float aspectRatio = cast(float)width / cast(float)height;
     
-    // Generate all rays
+    // CPU raymarch all pixels to get hit positions
+    float[] hitPositions;
+    int[] pixelIndices;  // Maps hit index -> pixel index
+    int numHits = 0;
+    
     foreach (y; 0 .. height) {
         foreach (x; 0 .. width) {
-            int idx = y * width + x;
-            
             float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
             float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
             u *= aspectRatio;
@@ -252,68 +192,51 @@ void renderFrameMLP(SceneMLP mlp, Camera camera, int width, int height, ubyte[] 
             
             Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
             
-            rayOrigins[idx] = ro;
-            rayDirs[idx] = rd;
+            // CPU raymarch (fast and cache-friendly!)
+            float t = raymarch(scene, ro, rd);
+            
+            if (t > 0.0f) {
+                // Hit - add to batch
+                Vec3 hitPos = ro + rd * t;
+                hitPositions ~= hitPos.x;
+                hitPositions ~= hitPos.y;
+                hitPositions ~= hitPos.z;
+                pixelIndices ~= y * width + x;
+                numHits++;
+            }
         }
     }
     
-    // Batched raymarch
-    auto hitDistances = raymarchMLPBatched(mlp, rayOrigins, rayDirs, numRays);
-    
-    // Build hit lookup: maps ray index -> result array index
-    int[] hitToResult = new int[numRays];
-    foreach (i; 0 .. numRays) hitToResult[i] = -1;  // -1 = no hit
-    
-    float[] hitPositions;
-    int hitCount = 0;
-    
-    foreach (i; 0 .. numRays) {
-        if (hitDistances[i] > 0.0f) {
-            Vec3 hitPos = rayOrigins[i] + rayDirs[i] * hitDistances[i];
-            hitPositions ~= hitPos.x;
-            hitPositions ~= hitPos.y;
-            hitPositions ~= hitPos.z;
-            hitToResult[i] = hitCount;
-            hitCount++;
-        }
-    }
-    
-    // Get colors in batch
+    // Batch evaluate MLP for all hit points (one call!)
     float[] colors;
-    if (hitCount > 0) {
-        colors = mlp.predictBatch(hitPositions, hitCount);
+    if (numHits > 0) {
+        colors = mlp.predictBatch(hitPositions, numHits);
     }
     
-    // Fill pixels
+    // Fill pixel buffer
+    // Initialize all to sky color
     foreach (y; 0 .. height) {
         foreach (x; 0 .. width) {
-            int idx = y * width + x;
-            Vec3 color;
-            
-            if (hitDistances[idx] > 0.0f) {
-                // Direct lookup: O(1) instead of O(n) search
-                auto hitIdx = hitToResult[idx];
-                if (hitIdx >= 0) {
-                    // Get color from batch results (skip SDF component)
-                    color = Vec3(
-                        colors[hitIdx * 4 + 1],
-                        colors[hitIdx * 4 + 2],
-                        colors[hitIdx * 4 + 3]
-                    );
-                } else {
-                    color = Vec3(0.5f, 0.7f, 1.0f);  // Sky (fallback)
-                }
-            } else {
-                color = Vec3(0.5f, 0.7f, 1.0f);  // Sky
-            }
-            
             int flippedY = height - 1 - y;
             int pixelIdx = (flippedY * width + x) * 3;
             
-            pixels[pixelIdx + 0] = cast(ubyte)(color.x * 255.0f);
-            pixels[pixelIdx + 1] = cast(ubyte)(color.y * 255.0f);
-            pixels[pixelIdx + 2] = cast(ubyte)(color.z * 255.0f);
+            pixels[pixelIdx + 0] = cast(ubyte)(0.5f * 255.0f);
+            pixels[pixelIdx + 1] = cast(ubyte)(0.7f * 255.0f);
+            pixels[pixelIdx + 2] = cast(ubyte)(1.0f * 255.0f);
         }
+    }
+    
+    // Write hit colors
+    foreach (i; 0 .. numHits) {
+        int pixelIdx = pixelIndices[i];
+        int x = pixelIdx % width;
+        int y = pixelIdx / width;
+        int flippedY = height - 1 - y;
+        int offset = (flippedY * width + x) * 3;
+        
+        pixels[offset + 0] = cast(ubyte)(colors[i * 3 + 0] * 255.0f);
+        pixels[offset + 1] = cast(ubyte)(colors[i * 3 + 1] * 255.0f);
+        pixels[offset + 2] = cast(ubyte)(colors[i * 3 + 2] * 255.0f);
     }
 }
 
@@ -527,9 +450,9 @@ void main()
         glfwGetFramebufferSize(window, &width, &height);
         glViewport(0, 0, width, height);
         
-        // Train MLP on samples from current view
+        // Train MLP on hit point colors from current view
         float[] trainPos, trainTargets;
-        TrainingSampler.sampleAlongRays(scene, state.camera, width, height, 256, trainPos, trainTargets);
+        TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 256, trainPos, trainTargets);
         mlp.train(trainPos, trainTargets, 256);
         
         // Allocate pixel buffer
@@ -538,7 +461,7 @@ void main()
         // Render (use global flag for mode selection)
         useMLPRendering = g_useMLPRendering;
         if (useMLPRendering) {
-            renderFrameMLP(mlp, state.camera, width, height, pixels);
+            renderFrameMLP(mlp, scene, state.camera, width, height, pixels);
         } else {
             renderFrameGroundTruth(scene, state.camera, width, height, pixels);
         }

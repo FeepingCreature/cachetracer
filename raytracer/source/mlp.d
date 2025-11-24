@@ -13,16 +13,16 @@ import scene;
 import camera;
 
 /**
- * MLP that learns to predict [sdf, r, g, b] from [x, y, z]
+ * MLP that learns to predict [r, g, b] from [x, y, z]
+ * CPU handles raymarching - MLP only learns material/radiance
  */
 class SceneMLP {
     Backend backend;
     TypedBuilder builder;
     
-    // Network: 3 -> 64 -> 64 -> 4
-    enum v3 = value(3);    // input: xyz
+    // Network: 3 -> 64 -> 64 -> 3
+    enum v3 = value(3);    // input: xyz, output: rgb
     enum v64 = value(64);  // hidden
-    enum v4 = value(4);    // output: sdf + rgb
     enum vBatch = value("batch");
     
     // Parameters
@@ -30,8 +30,8 @@ class SceneMLP {
     typeof(builder.parameter!(float, v64)([64], true)) b1;
     typeof(builder.parameter!(float, v64, v64)([64, 64], true)) w2;
     typeof(builder.parameter!(float, v64)([64], true)) b2;
-    typeof(builder.parameter!(float, v64, v4)([64, 4], true)) w3;
-    typeof(builder.parameter!(float, v4)([4], true)) b3;
+    typeof(builder.parameter!(float, v64, v3)([64, 3], true)) w3;
+    typeof(builder.parameter!(float, v3)([3], true)) b3;
     
     SGD optimizer;
     
@@ -44,8 +44,8 @@ class SceneMLP {
         b1 = builder.parameter!(float, v64)([64], true);
         w2 = builder.parameter!(float, v64, v64)([64, 64], true);
         b2 = builder.parameter!(float, v64)([64], true);
-        w3 = builder.parameter!(float, v64, v4)([64, 4], true);
-        b3 = builder.parameter!(float, v4)([4], true);
+        w3 = builder.parameter!(float, v64, v3)([64, 3], true);
+        b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
         optimizer = new SGD(backend, 0.001f);
@@ -64,8 +64,8 @@ class SceneMLP {
         builder.upload(b1, genWeights(64));
         builder.upload(w2, genWeights(64 * 64));
         builder.upload(b2, genWeights(64));
-        builder.upload(w3, genWeights(64 * 4));
-        builder.upload(b3, genWeights(4));
+        builder.upload(w3, genWeights(64 * 3));
+        builder.upload(b3, genWeights(3));
     }
     
     // Forward pass
@@ -85,12 +85,12 @@ class SceneMLP {
         return builder.add(output, b3_broadcast);
     }
     
-    // Train on samples: positions (N, 3) -> targets (N, 4)
+    // Train on samples: positions (N, 3) -> targets (N, 3)
     void train(float[] positions, float[] targets, size_t batchSize) {
         auto posParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(posParam, positions);
         
-        auto targetParam = builder.parameter!(float, vBatch, v4)([batchSize, 4], false);
+        auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(targetParam, targets);
         
         auto pred = forward(posParam, batchSize);
@@ -108,7 +108,7 @@ class SceneMLP {
     
     // Batch prediction - main interface
     // Input: flat array [x1,y1,z1, x2,y2,z2, ...]
-    // Output: flat array [sdf1,r1,g1,b1, sdf2,r2,g2,b2, ...]
+    // Output: flat array [r1,g1,b1, r2,g2,b2, ...]
     float[] predictBatch(float[] positions, size_t batchSize) {
         auto posParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(posParam, positions);
@@ -117,18 +117,19 @@ class SceneMLP {
         auto eval = new Evaluator(backend, pred.node);
         auto resultView = eval.materialize();
         
-        // Download from the materialized buffer (batch x 4 floats)
-        auto bytes = backend.download(resultView.buffer, batchSize * 4 * float.sizeof);
+        // Download from the materialized buffer (batch x 3 floats)
+        auto bytes = backend.download(resultView.buffer, batchSize * 3 * float.sizeof);
         eval.cleanup();
         return cast(float[])bytes;
     }
 }
 
 /**
- * Generate training samples along rays from current camera
+ * Generate training samples at ray hit points from current camera
+ * Only samples surface colors - CPU handles raymarching
  */
 struct TrainingSampler {
-    static void sampleAlongRays(
+    static void sampleHitPoints(
         Scene groundTruth,
         Camera camera,
         int width, int height,
@@ -140,7 +141,25 @@ struct TrainingSampler {
         import std.math : PI, cos, sin, tan;
         
         positions.length = numSamples * 3;
-        targets.length = numSamples * 4;
+        targets.length = numSamples * 3;
+        
+        // Camera setup
+        float yawRad = camera.yaw * PI / 180.0f;
+        float pitchRad = camera.pitch * PI / 180.0f;
+        
+        Vec3 forward = Vec3(
+            cos(pitchRad) * cos(yawRad),
+            sin(pitchRad),
+            cos(pitchRad) * sin(yawRad)
+        );
+        
+        Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
+        Vec3 up = right.cross(forward);
+        Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
+        
+        float fov = 90.0f;
+        float fovScale = tan(fov * PI / 180.0f / 2.0f);
+        float aspectRatio = cast(float)width / cast(float)height;
         
         foreach (i; 0 .. numSamples) {
             // Random pixel in current view
@@ -150,44 +169,58 @@ struct TrainingSampler {
             // Convert to NDC
             float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
             float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
-            u *= cast(float)width / cast(float)height;
+            u *= aspectRatio;
             v = -v;
             
-            // Ray direction
-            float yawRad = camera.yaw * PI / 180.0f;
-            float pitchRad = camera.pitch * PI / 180.0f;
-            
-            Vec3 forward = Vec3(
-                cos(pitchRad) * cos(yawRad),
-                sin(pitchRad),
-                cos(pitchRad) * sin(yawRad)
-            );
-            
-            Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
-            Vec3 up = right.cross(forward);
-            
-            float fov = 90.0f;
-            float fovScale = tan(fov * PI / 180.0f / 2.0f);
             Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
-            Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
             
-            // Sample at random distance along ray (bias towards near camera)
-            float t = uniform(0.1f, 10.0f);
-            Vec3 pos = ro + rd * t;
+            // CPU raymarch to find hit point
+            float t = raymarch(groundTruth, ro, rd);
             
-            // Get ground truth
-            float sdf = groundTruth.sdf(pos);
-            Vec3 color = groundTruth.color(pos);
-            
-            // Store
-            positions[i * 3 + 0] = pos.x;
-            positions[i * 3 + 1] = pos.y;
-            positions[i * 3 + 2] = pos.z;
-            
-            targets[i * 4 + 0] = sdf;
-            targets[i * 4 + 1] = color.x;
-            targets[i * 4 + 2] = color.y;
-            targets[i * 4 + 3] = color.z;
+            if (t > 0.0f) {
+                // Hit - sample color at surface
+                Vec3 hitPos = ro + rd * t;
+                Vec3 color = groundTruth.color(hitPos);
+                
+                positions[i * 3 + 0] = hitPos.x;
+                positions[i * 3 + 1] = hitPos.y;
+                positions[i * 3 + 2] = hitPos.z;
+                
+                targets[i * 3 + 0] = color.x;
+                targets[i * 3 + 1] = color.y;
+                targets[i * 3 + 2] = color.z;
+            } else {
+                // Miss - sample sky color at far point
+                Vec3 farPos = ro + rd * 100.0f;
+                
+                positions[i * 3 + 0] = farPos.x;
+                positions[i * 3 + 1] = farPos.y;
+                positions[i * 3 + 2] = farPos.z;
+                
+                // Sky color
+                targets[i * 3 + 0] = 0.5f;
+                targets[i * 3 + 1] = 0.7f;
+                targets[i * 3 + 2] = 1.0f;
+            }
         }
+    }
+    
+    /**
+     * CPU raymarch using ground truth SDF
+     */
+    private static float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+        float t = 0.0f;
+        
+        foreach (_; 0 .. 100) {
+            Vec3 p = ro + rd * t;
+            float d = scene.sdf(p);
+            
+            if (d < 0.001f) return t;
+            if (t > maxDist) break;
+            
+            t += d;
+        }
+        
+        return -1.0f;  // No hit
     }
 }
