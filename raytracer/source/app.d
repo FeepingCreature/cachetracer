@@ -25,6 +25,7 @@ class WindowState {
     double lastX = 400.0;
     double lastY = 300.0;
     bool firstMouse = true;
+    bool mouseCaptured = false;
     
     // Pending mouse movement (processed in main loop)
     double pendingMouseX = 0.0;
@@ -87,7 +88,7 @@ class Camera {
 
 extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
     auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
-    if (state is null) return;
+    if (state is null || !state.mouseCaptured) return;
     
     if (state.firstMouse) {
         state.lastX = xpos;
@@ -104,6 +105,23 @@ extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
     // Store deltas for processing in main loop (don't call D functions from C callback)
     state.pendingMouseX += xoffset;
     state.pendingMouseY += yoffset;
+}
+
+extern(C) void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
+    auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
+    if (state is null) return;
+    
+    // Toggle mouse capture on left click
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
+        state.mouseCaptured = !state.mouseCaptured;
+        
+        if (state.mouseCaptured) {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            state.firstMouse = true;  // Reset on capture to avoid jump
+        } else {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        }
+    }
 }
 
 extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
@@ -267,12 +285,10 @@ void main()
     glfwSetWindowUserPointer(window, cast(void*)state);
     
     glfwSetCursorPosCallback(window, &mouseCallback);
+    glfwSetMouseButtonCallback(window, &mouseButtonCallback);
     glfwSetKeyCallback(window, &keyCallback);
     
-    // Capture mouse and enable raw motion for better camera control
-    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-    
-    // Enable raw mouse motion if supported (unprocessed input for smoother camera)
+    // Enable raw mouse motion if supported (applied when cursor is captured)
     if (glfwRawMouseMotionSupported()) {
         glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
     }
@@ -346,7 +362,7 @@ void main()
     int frameCount = 0;
     double fpsTime = lastTime;
     
-    writeln("Controls: WASD to move, Space/Shift for up/down, Mouse to look, ESC to exit");
+    writeln("Controls: Left Click to capture mouse, WASD to move, Space/Shift for up/down, ESC to exit");
     writeln("Rendering on CPU...");
     
     // Main loop
