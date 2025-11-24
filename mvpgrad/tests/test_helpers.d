@@ -114,3 +114,47 @@ struct TestOutput
         return cast(float[])backend.download(buffer, view.totalSize() * float.sizeof);
     }
 }
+
+/**
+ * Helper to test a simple unary operation forward pass.
+ * Reduces boilerplate for operations that don't need backward testing.
+ */
+void testUnaryOp(OpNode)(Backend backend, const float[] input, const float[] expected)
+{
+    import dshould;
+    
+    auto a = TestParam.create(backend, input.length, input.dup);
+    auto output = TestOutput.create(backend, input.length);
+    
+    auto op = new OpNode();
+    op.forward(backend, output.view, [a.dataView]);
+    
+    auto result = output.download(backend);
+    result.should.equal(expected);
+    
+    a.cleanup(backend);
+    output.cleanup(backend);
+}
+
+/**
+ * Helper to test a simple unary operation forward pass with approximate comparison.
+ */
+void testUnaryOpApprox(OpNode)(Backend backend, const float[] input, const float[] expected, double error = 1e-5)
+{
+    import dshould;
+    
+    auto a = TestParam.create(backend, input.length, input.dup);
+    auto output = TestOutput.create(backend, input.length);
+    
+    auto op = new OpNode();
+    op.forward(backend, output.view, [a.dataView]);
+    
+    auto result = output.download(backend);
+    foreach (i; 0 .. result.length)
+    {
+        result[i].should.be.approximately(expected[i], error=error);
+    }
+    
+    a.cleanup(backend);
+    output.cleanup(backend);
+}

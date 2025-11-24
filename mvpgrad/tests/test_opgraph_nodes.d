@@ -86,17 +86,9 @@ static foreach (backendName; ["CPU", "GL"])
     unittest
     {
         scope backend = createBackend(backendName);
-        auto a = TestParam.create(backend, 5, [1.0f, -2.0f, 3.0f, -4.0f, 5.0f]);
-        auto output = TestOutput.create(backend, 5);
-        
-        auto neg = new NegNode();
-        neg.forward(backend, output.view, [a.dataView]);
-        
-        auto result = output.download(backend);
-        result.should.equal([-1.0f, 2.0f, -3.0f, 4.0f, -5.0f]);
-        
-        a.cleanup(backend);
-        output.cleanup(backend);
+        testUnaryOp!NegNode(backend, 
+            [1.0f, -2.0f, 3.0f, -4.0f, 5.0f],
+            [-1.0f, 2.0f, -3.0f, 4.0f, -5.0f]);
     }
 
     @("Non-contiguous tensor operations (transposed) with " ~ backendName ~ " backend")
@@ -150,21 +142,11 @@ static foreach (backendName; ["CPU", "GL"])
     @("ExpNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
-        scope backend = createBackend(backendName);
-        auto a = TestParam.create(backend, 3, [0.0f, 1.0f, 2.0f]);
-        auto output = TestOutput.create(backend, 3);
-        
-        auto expNode = new ExpNode();
-        expNode.forward(backend, output.view, [a.dataView]);
-        
-        auto result = output.download(backend);
         import std.math : exp;
-        result[0].should.be.approximately(exp(0.0f), error=1e-5);
-        result[1].should.be.approximately(exp(1.0f), error=1e-5);
-        result[2].should.be.approximately(exp(2.0f), error=1e-5);
-        
-        a.cleanup(backend);
-        output.cleanup(backend);
+        scope backend = createBackend(backendName);
+        testUnaryOpApprox!ExpNode(backend,
+            [0.0f, 1.0f, 2.0f],
+            [exp(0.0f), exp(1.0f), exp(2.0f)]);
     }
 
     @("SubNode forward pass with " ~ backendName ~ " backend")
@@ -209,37 +191,18 @@ static foreach (backendName; ["CPU", "GL"])
     unittest
     {
         scope backend = createBackend(backendName);
-        auto a = TestParam.create(backend, 3, [1.0f, 2.718281828f, 7.389056099f]);
-        auto output = TestOutput.create(backend, 3);
-        
-        auto logNode = new LogNode();
-        logNode.forward(backend, output.view, [a.dataView]);
-        
-        auto result = output.download(backend);
-        import std.math : log;
-        result[0].should.be.approximately(0.0f, error=1e-5);
-        result[1].should.be.approximately(1.0f, error=1e-5);
-        result[2].should.be.approximately(2.0f, error=1e-5);
-        
-        a.cleanup(backend);
-        output.cleanup(backend);
+        testUnaryOpApprox!LogNode(backend,
+            [1.0f, 2.718281828f, 7.389056099f],
+            [0.0f, 1.0f, 2.0f]);
     }
 
     @("SqrtNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
         scope backend = createBackend(backendName);
-        auto a = TestParam.create(backend, 4, [1.0f, 4.0f, 9.0f, 16.0f]);
-        auto output = TestOutput.create(backend, 4);
-        
-        auto sqrtNode = new SqrtNode();
-        sqrtNode.forward(backend, output.view, [a.dataView]);
-        
-        auto result = output.download(backend);
-        result.should.equal([1.0f, 2.0f, 3.0f, 4.0f]);
-        
-        a.cleanup(backend);
-        output.cleanup(backend);
+        testUnaryOp!SqrtNode(backend,
+            [1.0f, 4.0f, 9.0f, 16.0f],
+            [1.0f, 2.0f, 3.0f, 4.0f]);
     }
 
     @("ReluNode backward pass with " ~ backendName ~ " backend")

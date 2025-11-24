@@ -124,6 +124,19 @@ class MulNode : OpNode  // output = a * b
     }
 }
 
+/**
+ * Unary operation pattern:
+ * 1. Forward: Call backend operation
+ * 2. Backward: Compute gradient w.r.t. input
+ * 3. needsSavedInputs: true if backward needs input value
+ * 4. needsSavedOutput: true if backward needs output value
+ * 
+ * To add a new unary op (e.g., sin):
+ * 1. Add method to Backend interface: void sin(TensorView out, TensorView in)
+ * 2. Implement in CPUBackend: unaryOp!(a => sin(a))
+ * 3. Implement in GLBackend: dispatchElementwise("sin(in_a.data[in_a_idx])", ...)
+ * 4. Create SinNode below with appropriate backward: cos(x) * gradOutput
+ */
 class NegNode : OpNode  // output = -input
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
