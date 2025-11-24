@@ -254,6 +254,23 @@ class TwoStageMLP {
     }
     
     /**
+     * Predict RGB colors using fine stage (for rendering)
+     * Input: concatenated [state, pos_enc] for each pixel
+     */
+    float[] predictFine(float[] concatenatedInputs, size_t batchSize) {
+        auto concatParam = builder.parameter!(float, vBatch, v44)([batchSize, 44], false);
+        builder.upload(concatParam, concatenatedInputs);
+        
+        auto pred = forwardFine(concatParam, batchSize);
+        auto eval = new Evaluator(backend, pred.node);
+        auto resultView = eval.materialize();
+        
+        auto bytes = backend.download(resultView.buffer, batchSize * 3 * float.sizeof);
+        eval.cleanup();
+        return cast(float[])bytes;
+    }
+    
+    /**
      * Get fine stage weights for shader generation
      */
     auto getFineWeights() {

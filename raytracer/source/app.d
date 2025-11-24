@@ -219,25 +219,76 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
     // Predict state vectors for all coarse tiles
     auto stateVectors = mlp.predictCoarse(coarsePositions, coarseRes * coarseRes);
     
-    // For now, just visualize the state vectors as colors (debug view)
-    // TODO: Next step - use state vectors in fragment shader with fine MLP
+    // Fine pass: raymarch at full resolution and run fine MLP
+    float[] finePositions;
+    float[] concatenatedInputs;  // [state, pos_enc] for each pixel
+    int[] pixelIndices;  // Map from batch index to pixel index
     
-    // Fill pixel buffer by upsampling coarse state vectors
     foreach (y; 0 .. height) {
         foreach (x; 0 .. width) {
+            // Raymarch at exact pixel position
+            float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
+            float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
+            u *= aspectRatio;
+            v = -v;
+            
+            Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
+            float t = raymarch(scene, ro, rd);
+            
+            Vec3 hitPos;
+            if (t > 0.0f) {
+                hitPos = ro + rd * t;
+            } else {
+                hitPos = ro + rd * 100.0f;  // Sky - far point
+            }
+            
+            finePositions ~= hitPos.x;
+            finePositions ~= hitPos.y;
+            finePositions ~= hitPos.z;
+            
+            pixelIndices ~= y * width + x;
+        }
+    }
+    
+    // Apply positional encoding to fine positions
+    auto encodedFine = TwoStageMLP.applyPositionalEncoding(finePositions, width * height);
+    
+    // Build concatenated input: [state, pos_enc] for each pixel
+    concatenatedInputs.length = width * height * 44;  // 8 state + 36 pos_enc
+    
+    foreach (y; 0 .. height) {
+        foreach (x; 0 .. width) {
+            int pixelIdx = y * width + x;
+            
             // Map pixel to coarse tile
             int tx = (x * coarseRes) / width;
             int ty = (y * coarseRes) / height;
-            
             int stateIdx = (ty * coarseRes + tx) * 8;
             
-            int flippedY = height - 1 - y;
-            int pixelIdx = (flippedY * width + x) * 3;
+            int concatIdx = pixelIdx * 44;
             
-            // Visualize first 3 channels of state vector as RGB (debug)
-            pixels[pixelIdx + 0] = cast(ubyte)((stateVectors[stateIdx + 0] * 0.5f + 0.5f) * 255.0f);
-            pixels[pixelIdx + 1] = cast(ubyte)((stateVectors[stateIdx + 1] * 0.5f + 0.5f) * 255.0f);
-            pixels[pixelIdx + 2] = cast(ubyte)((stateVectors[stateIdx + 2] * 0.5f + 0.5f) * 255.0f);
+            // Copy state vector (8 channels)
+            concatenatedInputs[concatIdx .. concatIdx + 8] = stateVectors[stateIdx .. stateIdx + 8];
+            
+            // Copy position encoding (36 channels)
+            int posIdx = pixelIdx * 36;
+            concatenatedInputs[concatIdx + 8 .. concatIdx + 44] = encodedFine[posIdx .. posIdx + 36];
+        }
+    }
+    
+    // Run fine MLP to get RGB predictions
+    auto colors = mlp.predictFine(concatenatedInputs, width * height);
+    
+    // Fill pixel buffer
+    foreach (y; 0 .. height) {
+        foreach (x; 0 .. width) {
+            int pixelIdx = y * width + x;
+            int flippedY = height - 1 - y;
+            int offset = (flippedY * width + x) * 3;
+            
+            pixels[offset + 0] = cast(ubyte)(colors[pixelIdx * 3 + 0] * 255.0f);
+            pixels[offset + 1] = cast(ubyte)(colors[pixelIdx * 3 + 1] * 255.0f);
+            pixels[offset + 2] = cast(ubyte)(colors[pixelIdx * 3 + 2] * 255.0f);
         }
     }
 }
