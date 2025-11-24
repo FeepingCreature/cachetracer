@@ -450,10 +450,10 @@ void main()
         glfwGetFramebufferSize(window, &width, &height);
         glViewport(0, 0, width, height);
         
-        // Train MLP on hit point colors from current view
+        // Train MLP on hit point colors from current view (more samples = better learning)
         float[] trainPos, trainTargets;
-        TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 256, trainPos, trainTargets);
-        mlp.train(trainPos, trainTargets, 256);
+        TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 2048, trainPos, trainTargets);
+        mlp.train(trainPos, trainTargets, 2048);
         
         // Allocate pixel buffer
         ubyte[] pixels = new ubyte[width * height * 3];
