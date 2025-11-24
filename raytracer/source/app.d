@@ -10,6 +10,8 @@ import std.string;
 import core.stdc.stdlib : exit;
 import std.parallelism : parallel;
 import std.range : iota;
+import std.datetime.stopwatch : StopWatch, AutoStart;
+import core.time : Duration;
 
 // Import C headers via ImportC
 import glfw;
@@ -165,6 +167,9 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
     // For now, just render coarse tiles as a proof of concept
     // TODO: Next step is to add fragment shader with fine MLP
     
+    auto sw = StopWatch(AutoStart.yes);
+    Duration coarseRaymarchTime, coarseMLPTime, fineRaymarchTime, posEncTime, concatTime, fineMLPTime, gpuTransferTime;
+    
     enum coarseRes = 64;  // Fixed coarse resolution
     
     // Camera setup
@@ -186,6 +191,9 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
     float aspectRatio = cast(float)width / cast(float)height;
     
     // Coarse pass: raymarch at low resolution to get average positions per tile
+    sw.reset();
+    sw.start();
+    
     float[] coarsePositions = new float[coarseRes * coarseRes * 3];
     int coarseHits = 0;
     
@@ -217,10 +225,18 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
         }
     }
     
+    coarseRaymarchTime = sw.peek();
+    
     // Predict state vectors for all coarse tiles
+    sw.reset();
+    sw.start();
     auto stateVectors = mlp.predictCoarse(coarsePositions, coarseRes * coarseRes);
+    coarseMLPTime = sw.peek();
     
     // Fine pass: raymarch at full resolution and run fine MLP
+    sw.reset();
+    sw.start();
+    
     float[] finePositions;
     float[] concatenatedInputs;  // [state, pos_enc] for each pixel
     int[] pixelIndices;  // Map from batch index to pixel index
@@ -251,10 +267,18 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
         }
     }
     
+    fineRaymarchTime = sw.peek();
+    
     // Apply positional encoding to fine positions
+    sw.reset();
+    sw.start();
     auto encodedFine = TwoStageMLP.applyPositionalEncoding(finePositions, width * height);
+    posEncTime = sw.peek();
     
     // Build concatenated input: [state, pos_enc] for each pixel
+    sw.reset();
+    sw.start();
+    
     concatenatedInputs.length = width * height * 44;  // 8 state + 36 pos_enc
     
     foreach (y; 0 .. height) {
@@ -277,8 +301,16 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
         }
     }
     
+    concatTime = sw.peek();
+    
     // Run fine MLP to get RGB predictions (keep on GPU!)
+    sw.reset();
+    sw.start();
     auto gpuResult = mlp.predictFineGPU(concatenatedInputs, width * height);
+    fineMLPTime = sw.peek();
+    sw.reset();
+    sw.start();
+    
     auto glBackend = cast(GLBackend)mlp.backend;
     assert(glBackend !is null, "TwoStageMLP requires GLBackend");
     
@@ -314,8 +346,22 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
     // Clean up evaluator
     gpuResult.eval.cleanup();
     
+    gpuTransferTime = sw.peek();
+    
     // Note: We skip filling the pixels array since we're using GPU path
     // The texture is now RGB32F (float format) instead of RGB8
+    
+    // Print profiling results
+    writefln("Frame profile (%dx%d):", width, height);
+    writefln("  Coarse raymarch:  %6.2f ms", coarseRaymarchTime.total!"usecs" / 1000.0);
+    writefln("  Coarse MLP:       %6.2f ms", coarseMLPTime.total!"usecs" / 1000.0);
+    writefln("  Fine raymarch:    %6.2f ms", fineRaymarchTime.total!"usecs" / 1000.0);
+    writefln("  Pos encoding:     %6.2f ms", posEncTime.total!"usecs" / 1000.0);
+    writefln("  Concatenation:    %6.2f ms", concatTime.total!"usecs" / 1000.0);
+    writefln("  Fine MLP:         %6.2f ms", fineMLPTime.total!"usecs" / 1000.0);
+    writefln("  GPU transfer:     %6.2f ms", gpuTransferTime.total!"usecs" / 1000.0);
+    auto totalTime = coarseRaymarchTime + coarseMLPTime + fineRaymarchTime + posEncTime + concatTime + fineMLPTime + gpuTransferTime;
+    writefln("  TOTAL:            %6.2f ms", totalTime.total!"usecs" / 1000.0);
 }
 
 /**
