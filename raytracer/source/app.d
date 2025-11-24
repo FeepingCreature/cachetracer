@@ -23,6 +23,7 @@ import mlp;
 import backend;
 import glbackend;
 import builder;
+import gl;
 
 // Window state (replaces __gshared globals)
 class WindowState {
@@ -160,7 +161,7 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
  * Stage 1: CPU raymarches at low res, MLP outputs state vectors
  * Stage 2: TODO - fragment shader with inline fine MLP
  */
-void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels) {
+void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels, GLuint texture) {
     // For now, just render coarse tiles as a proof of concept
     // TODO: Next step is to add fragment shader with fine MLP
     
@@ -276,21 +277,45 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
         }
     }
     
-    // Run fine MLP to get RGB predictions
-    auto colors = mlp.predictFine(concatenatedInputs, width * height);
+    // Run fine MLP to get RGB predictions (keep on GPU!)
+    auto gpuResult = mlp.predictFineGPU(concatenatedInputs, width * height);
+    auto glBackend = cast(GLBackend)mlp.backend;
+    assert(glBackend !is null, "TwoStageMLP requires GLBackend");
     
-    // Fill pixel buffer
-    foreach (y; 0 .. height) {
-        foreach (x; 0 .. width) {
-            int pixelIdx = y * width + x;
-            int flippedY = height - 1 - y;
-            int offset = (flippedY * width + x) * 3;
-            
-            pixels[offset + 0] = cast(ubyte)(colors[pixelIdx * 3 + 0] * 255.0f);
-            pixels[offset + 1] = cast(ubyte)(colors[pixelIdx * 3 + 1] * 255.0f);
-            pixels[offset + 2] = cast(ubyte)(colors[pixelIdx * 3 + 2] * 255.0f);
-        }
+    // Get OpenGL buffer handle for the MLP output
+    GLuint ssbo = glBackend.getGLHandle(gpuResult.buffer);
+    
+    // Create/resize PBO for efficient GPU-to-texture transfer
+    static GLuint pbo = 0;
+    static int pboWidth = 0, pboHeight = 0;
+    if (pbo == 0 || pboWidth != width || pboHeight != height) {
+        if (pbo != 0) glDeleteBuffers(1, &pbo);
+        glGenBuffers(1, &pbo);
+        pboWidth = width;
+        pboHeight = height;
     }
+    
+    // Allocate PBO storage
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, width * height * 3 * float.sizeof, null, GL_STREAM_DRAW);
+    
+    // Copy from SSBO (MLP output) to PBO (pixel buffer) - all on GPU
+    glBindBuffer(GL_COPY_READ_BUFFER, ssbo);
+    glBindBuffer(GL_COPY_WRITE_BUFFER, pbo);
+    glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 
+                        0, 0, width * height * 3 * float.sizeof);
+    
+    // Upload PBO to texture (asynchronous, happens on GPU)
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, width, height, 0, GL_RGB, GL_FLOAT, null);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    
+    // Clean up evaluator
+    gpuResult.eval.cleanup();
+    
+    // Note: We skip filling the pixels array since we're using GPU path
+    // The texture is now RGB32F (float format) instead of RGB8
 }
 
 /**
@@ -592,20 +617,20 @@ void main()
         TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 2048, trainPos, trainTargets);
         twoStageMLP.train(trainPos, trainTargets, 2048);
         
-        // Allocate pixel buffer
-        ubyte[] pixels = new ubyte[width * height * 3];
-        
         // Render (use global flag for mode selection)
         useMLPRendering = g_useMLPRendering;
         if (useMLPRendering) {
-            renderFrameTwoStage(twoStageMLP, scene, state.camera, width, height, pixels);
+            // MLP path: renders directly to GPU texture (no CPU pixel buffer needed)
+            renderFrameTwoStage(twoStageMLP, scene, state.camera, width, height, [], texture);
         } else {
+            // Ground truth path: uses CPU pixel buffer
+            ubyte[] pixels = new ubyte[width * height * 3];
             renderFrameGroundTruth(scene, state.camera, width, height, pixels);
+            
+            // Upload to texture
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels.ptr);
         }
-        
-        // Upload to texture
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels.ptr);
         
         // Clear and draw
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);

@@ -7,12 +7,14 @@ import std.stdio;
 
 import vec3;
 import backend;
+import glbackend;
 import builder;
 import symbolic;
 import evaluator;
 import optimizer;
 import scene;
 import camera;
+import gl;
 
 /**
  * Two-stage MLP for faster rendering on low-end GPUs
@@ -251,6 +253,31 @@ class TwoStageMLP {
         auto bytes = backend.download(resultView.buffer, batchSize * stateSize * float.sizeof);
         eval.cleanup();
         return cast(float[])bytes;
+    }
+    
+    /**
+     * GPU result for fine stage predictions (no CPU download)
+     */
+    struct GPUColorResult {
+        BufferID buffer;
+        size_t numPixels;
+        Evaluator eval;
+    }
+    
+    /**
+     * Predict RGB colors using fine stage - GPU version (no download)
+     * Returns GPU buffer handle for direct OpenGL usage
+     */
+    GPUColorResult predictFineGPU(float[] concatenatedInputs, size_t batchSize) {
+        auto concatParam = builder.parameter!(float, vBatch, v44)([batchSize, 44], false);
+        builder.upload(concatParam, concatenatedInputs);
+        
+        auto pred = forwardFine(concatParam, batchSize);
+        auto eval = new Evaluator(backend, pred.node);
+        auto resultView = eval.materialize();
+        
+        // Return GPU buffer without downloading
+        return GPUColorResult(resultView.buffer, batchSize, eval);
     }
     
     /**
