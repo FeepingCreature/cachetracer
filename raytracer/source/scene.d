@@ -40,11 +40,12 @@ class Plane : SceneNode {
     override Vec3 color(Vec3 p) {
         // Checkerboard pattern
         float scale = 1.0f;
-        float cx = floor(p.x / scale);
-        float cz = floor(p.z / scale);
-        float pattern = fmod(cx + cz, 2.0f);
+        int cx = cast(int)floor(p.x / scale);
+        int cz = cast(int)floor(p.z / scale);
+        // Use bitwise AND to get 0 or 1 (handles negative coordinates correctly)
+        int pattern = (cx + cz) & 1;
         
-        if (pattern < 0.5f) {
+        if (pattern == 0) {
             return Vec3(0.2f, 0.2f, 0.2f);  // Dark squares
         } else {
             return Vec3(0.8f, 0.8f, 0.8f);  // Light squares

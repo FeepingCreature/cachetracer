@@ -41,7 +41,7 @@ class Camera {
     float yaw = -90.0f;
     float pitch = -20.0f;
     float moveSpeed = 5.0f;
-    float lookSpeed = 0.1f;
+    float lookSpeed = 0.15f;  // Increased sensitivity for better responsiveness
     
     void processKeyboard(GLFWwindow* window, float deltaTime) {
         import std.math : cos, sin, PI;
@@ -269,8 +269,13 @@ void main()
     glfwSetCursorPosCallback(window, &mouseCallback);
     glfwSetKeyCallback(window, &keyCallback);
     
-    // Capture mouse
+    // Capture mouse and enable raw motion for better camera control
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    
+    // Enable raw mouse motion if supported (unprocessed input for smoother camera)
+    if (glfwRawMouseMotionSupported()) {
+        glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+    }
     
     writeln("OpenGL Version: ", (cast(const(char)*)glGetString(GL_VERSION)).fromStringz);
     
