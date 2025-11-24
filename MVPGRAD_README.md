@@ -117,7 +117,8 @@ auto batch = builder.parameter!(float, v4, v3)([4, 3]);  // (4, 3) - batch of 4
 auto bias = builder.parameter!(float, v3)([3]);          // (3,) - bias vector
 
 // Broadcast bias from (3,) to (4, 3) by inserting dimension at axis 0
-auto bias_broadcast = builder.broadcast!(float, 0, v4)(bias);  // (4, 3)
+// Note: Must provide runtime size explicitly (4 in this case)
+auto bias_broadcast = builder.broadcast!(float, 0, v4)(bias, 4);  // (4, 3)
 
 // Now shapes match - can add element-wise
 auto result = builder.add(batch, bias_broadcast);  // (4, 3)
@@ -125,16 +126,23 @@ auto result = builder.add(batch, bias_broadcast);  // (4, 3)
 
 The broadcast operation inserts a new dimension at the specified axis and repeats the data along that dimension. This is useful for adding biases, normalizing batches, etc.
 
-**Syntax**: `broadcast!(T, axis, NewSize)(input)`
+**Syntax**: `broadcast!(T, axis, NewSize)(input, runtimeSize)`
 - `T` - element type (e.g., `float`)
 - `axis` - where to insert the new dimension (0 = first dimension)
 - `NewSize` - compile-time size of the new dimension (a `Value`)
 - `input` - tensor to broadcast
+- `runtimeSize` - actual size to broadcast to (must match `NewSize` if it's a constant)
+
+**Why the runtime size parameter?**
+- If `NewSize` is a constant like `value(4)`, the runtime size is validated to match
+- If `NewSize` is a variable like `value!"batch"`, you provide the actual batch size
+- This keeps the implementation simple and explicit - you always know what size you're broadcasting to
 
 **Example shapes**:
-- `broadcast!(float, 0, v4)` on `(3,)` → `(4, 3)` (insert 4 at front)
-- `broadcast!(float, 1, v4)` on `(3,)` → `(3, 4)` (insert 4 at end)
-- `broadcast!(float, 1, v4)` on `(2, 3)` → `(2, 4, 3)` (insert 4 in middle)
+- `broadcast!(float, 0, v4)(input, 4)` on `(3,)` → `(4, 3)` (insert 4 at front)
+- `broadcast!(float, 1, v4)(input, 4)` on `(3,)` → `(3, 4)` (insert 4 at end)
+- `broadcast!(float, 1, v4)(input, 4)` on `(2, 3)` → `(2, 4, 3)` (insert 4 in middle)
+- `broadcast!(float, 0, value!"batch")(input, 32)` on `(3,)` → `(32, 3)` (variable batch size)
 
 ### Matrix Operations
 
