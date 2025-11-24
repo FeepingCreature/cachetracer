@@ -26,6 +26,10 @@ class WindowState {
     double lastY = 300.0;
     bool firstMouse = true;
     
+    // Pending mouse movement (processed in main loop)
+    double pendingMouseX = 0.0;
+    double pendingMouseY = 0.0;
+    
     this() {
         camera = new Camera();
     }
@@ -89,6 +93,7 @@ extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
         state.lastX = xpos;
         state.lastY = ypos;
         state.firstMouse = false;
+        return;
     }
     
     double xoffset = xpos - state.lastX;
@@ -96,7 +101,9 @@ extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
     state.lastX = xpos;
     state.lastY = ypos;
     
-    state.camera.processMouse(xoffset, yoffset);
+    // Store deltas for processing in main loop (don't call D functions from C callback)
+    state.pendingMouseX += xoffset;
+    state.pendingMouseY += yoffset;
 }
 
 extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
@@ -354,6 +361,13 @@ void main()
         
         // Process input
         state.camera.processKeyboard(window, deltaTime);
+        
+        // Process pending mouse movement (from callback)
+        if (state.pendingMouseX != 0.0 || state.pendingMouseY != 0.0) {
+            state.camera.processMouse(state.pendingMouseX, state.pendingMouseY);
+            state.pendingMouseX = 0.0;
+            state.pendingMouseY = 0.0;
+        }
         
         // Get window size
         int width, height;
