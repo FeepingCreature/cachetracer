@@ -125,9 +125,11 @@ class SceneMLP {
         
         auto pred = forward(posParam);
         auto eval = new Evaluator(backend, pred.node);
-        eval.materialize();
+        auto resultView = eval.materialize();
         
-        return builder.download(pred);
+        // Download from the materialized buffer (batch x 4 floats)
+        auto bytes = backend.download(resultView.buffer, batchSize * 4 * float.sizeof);
+        return cast(float[])bytes;
     }
 }
 
