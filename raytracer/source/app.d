@@ -18,6 +18,9 @@ import gl;
 // Local modules
 import vec3;
 import scene;
+import mlp;
+import backend;
+import builder;
 
 // Window state (replaces __gshared globals)
 class WindowState {
@@ -124,9 +127,17 @@ extern(C) void mouseButtonCallback(GLFWwindow* window, int button, int action, i
     }
 }
 
+// Global flag for MLP toggle (accessed from callback)
+__gshared bool g_useMLPRendering = false;
+
 extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
         glfwSetWindowShouldClose(window, GL_TRUE);
+    }
+    if (key == GLFW_KEY_T && action == GLFW_PRESS) {
+        g_useMLPRendering = !g_useMLPRendering;
+        import core.stdc.stdio : printf;
+        printf("Rendering mode: %s\n", g_useMLPRendering ? "MLP" : "Ground Truth");
     }
 }
 
@@ -150,9 +161,28 @@ float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
 }
 
 /**
- * Render a single pixel
+ * Raymarch using MLP for SDF
  */
-Vec3 renderPixel(Scene scene, Camera camera, int width, int height, int x, int y) {
+float raymarchMLP(SceneMLP mlp, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+    float t = 0.0f;
+    
+    foreach (_; 0 .. 100) {
+        Vec3 p = ro + rd * t;
+        float d = mlp.predictSDF(p);
+        
+        if (d < 0.001f) return t;
+        if (t > maxDist) break;
+        
+        t += d;
+    }
+    
+    return -1.0f;  // No hit
+}
+
+/**
+ * Render a single pixel (ground truth)
+ */
+Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, int x, int y) {
     // Convert pixel to normalized device coordinates
     float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
     float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
@@ -180,26 +210,65 @@ Vec3 renderPixel(Scene scene, Camera camera, int width, int height, int x, int y
     // Ray origin
     Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
     
-    // Raymarch
+    // Raymarch with ground truth
     float t = raymarch(scene, ro, rd);
     
     if (t > 0.0f) {
         Vec3 hitPos = ro + rd * t;
         return scene.color(hitPos);
     } else {
-        // Sky color
-        return Vec3(0.5f, 0.7f, 1.0f);
+        return Vec3(0.5f, 0.7f, 1.0f);  // Sky
+    }
+}
+
+/**
+ * Render a single pixel (MLP)
+ */
+Vec3 renderPixelMLP(SceneMLP mlp, Camera camera, int width, int height, int x, int y) {
+    // Same ray setup as ground truth
+    float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
+    float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
+    u *= cast(float)width / cast(float)height;
+    v = -v;
+    
+    float yawRad = camera.yaw * PI / 180.0f;
+    float pitchRad = camera.pitch * PI / 180.0f;
+    
+    Vec3 forward = Vec3(
+        cos(pitchRad) * cos(yawRad),
+        sin(pitchRad),
+        cos(pitchRad) * sin(yawRad)
+    );
+    
+    Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
+    Vec3 up = right.cross(forward);
+    
+    float fov = 90.0f;
+    float fovScale = tan(fov * PI / 180.0f / 2.0f);
+    Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
+    Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
+    
+    // Raymarch with MLP
+    float t = raymarchMLP(mlp, ro, rd);
+    
+    if (t > 0.0f) {
+        Vec3 hitPos = ro + rd * t;
+        return mlp.predictColor(hitPos);
+    } else {
+        return Vec3(0.5f, 0.7f, 1.0f);  // Sky
     }
 }
 
 /**
  * Render entire frame on CPU
  */
-void renderFrame(Scene scene, Camera camera, int width, int height, ubyte[] pixels) {
+void renderFrame(Scene scene, SceneMLP mlp, Camera camera, int width, int height, ubyte[] pixels, bool useMLP) {
     // Parallel rendering by rows
     foreach (y; parallel(iota(height))) {
         foreach (x; 0 .. width) {
-            Vec3 color = renderPixel(scene, camera, width, height, x, y);
+            Vec3 color = useMLP 
+                ? renderPixelMLP(mlp, camera, width, height, x, y)
+                : renderPixelGroundTruth(scene, camera, width, height, x, y);
             
             // Convert to RGB bytes (flip Y for OpenGL)
             int flippedY = height - 1 - y;
@@ -362,8 +431,15 @@ void main()
     int frameCount = 0;
     double fpsTime = lastTime;
     
+    // Initialize MLP
+    writeln("Initializing neural network...");
+    auto backend = new CPUBackend();  // Could use GLBackend() for GPU
+    auto mlp = new SceneMLP(backend);
+    bool useMLPRendering = false;  // Start with ground truth
+    
     writeln("Controls: Left Click to capture mouse, WASD to move, Space/Shift for up/down, ESC to exit");
-    writeln("Rendering on CPU...");
+    writeln("Press T to toggle between ground truth and MLP rendering");
+    writeln("Training MLP on camera view each frame...");
     
     // Main loop
     while (!glfwWindowShouldClose(window)) {
@@ -395,11 +471,17 @@ void main()
         glfwGetFramebufferSize(window, &width, &height);
         glViewport(0, 0, width, height);
         
+        // Train MLP on samples from current view
+        float[] trainPos, trainTargets;
+        TrainingSampler.sampleAlongRays(scene, state.camera, width, height, 256, trainPos, trainTargets);
+        mlp.train(trainPos, trainTargets, 256);
+        
         // Allocate pixel buffer
         ubyte[] pixels = new ubyte[width * height * 3];
         
-        // Render on CPU
-        renderFrame(scene, state.camera, width, height, pixels);
+        // Render (use global flag for mode selection)
+        useMLPRendering = g_useMLPRendering;
+        renderFrame(scene, mlp, state.camera, width, height, pixels, useMLPRendering);
         
         // Upload to texture
         glBindTexture(GL_TEXTURE_2D, texture);
