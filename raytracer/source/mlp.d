@@ -183,7 +183,7 @@ class TwoStageMLP {
         
         // Create jittered positions for coarse stage (offset by random amount)
         float[] jitteredPositions = new float[positions.length];
-        float jitterScale = 0.1f;  // How much to randomly offset (in world units)
+        float jitterScale = 0.02f;  // Small jitter to force smooth features (2% of 1.0 tile size)
         
         foreach (i; 0 .. batchSize) {
             jitteredPositions[i * 3 + 0] = positions[i * 3 + 0] + uniform(-jitterScale, jitterScale);
