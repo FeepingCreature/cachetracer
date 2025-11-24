@@ -25,19 +25,11 @@ struct Vec3 {
     
     // Arithmetic operators
     Vec3 opBinary(string op)(Vec3 other) const {
-        static if (op == "+" || op == "-" || op == "*" || op == "/") {
-            mixin("return Vec3(x " ~ op ~ " other.x, y " ~ op ~ " other.y, z " ~ op ~ " other.z);");
-        } else {
-            static assert(false, "Unsupported binary operator: " ~ op);
-        }
+        mixin("return Vec3(x " ~ op ~ " other.x, y " ~ op ~ " other.y, z " ~ op ~ " other.z);");
     }
     
     Vec3 opBinary(string op)(float scalar) const {
-        static if (op == "+" || op == "-" || op == "*" || op == "/") {
-            mixin("return Vec3(x " ~ op ~ " scalar, y " ~ op ~ " scalar, z " ~ op ~ " scalar);");
-        } else {
-            static assert(false, "Unsupported binary operator: " ~ op);
-        }
+        mixin("return Vec3(x " ~ op ~ " scalar, y " ~ op ~ " scalar, z " ~ op ~ " scalar);");
     }
     
     Vec3 opUnary(string op)() const {

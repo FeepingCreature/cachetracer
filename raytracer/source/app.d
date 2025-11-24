@@ -20,15 +20,19 @@ import vec3;
 import scene;
 
 // Window state (replaces __gshared globals)
-struct WindowState {
+class WindowState {
     Camera camera;
     double lastX = 400.0;
     double lastY = 300.0;
     bool firstMouse = true;
+    
+    this() {
+        camera = new Camera();
+    }
 }
 
 // Camera for first-person controls
-struct Camera {
+class Camera {
     float[3] position = [0.0f, 2.0f, 5.0f];
     float yaw = -90.0f;
     float pitch = -20.0f;
@@ -123,7 +127,7 @@ float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
 /**
  * Render a single pixel
  */
-Vec3 renderPixel(Scene scene, Camera* camera, int width, int height, int x, int y) {
+Vec3 renderPixel(Scene scene, Camera camera, int width, int height, int x, int y) {
     // Convert pixel to normalized device coordinates
     float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
     float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
@@ -166,7 +170,7 @@ Vec3 renderPixel(Scene scene, Camera* camera, int width, int height, int x, int 
 /**
  * Render entire frame on CPU
  */
-void renderFrame(Scene scene, Camera* camera, int width, int height, ubyte[] pixels) {
+void renderFrame(Scene scene, Camera camera, int width, int height, ubyte[] pixels) {
     // Parallel rendering by rows
     foreach (y; parallel(iota(height))) {
         foreach (x; 0 .. width) {
@@ -360,7 +364,7 @@ void main()
         ubyte[] pixels = new ubyte[width * height * 3];
         
         // Render on CPU
-        renderFrame(scene, &state.camera, width, height, pixels);
+        renderFrame(scene, state.camera, width, height, pixels);
         
         // Upload to texture
         glBindTexture(GL_TEXTURE_2D, texture);
