@@ -19,10 +19,30 @@ class Evaluator
     private TensorView[OpNode] savedOutputCache;
     private TensorView[OpNode] gradientCache;
     
+    // Track all allocated buffers for cleanup
+    private BufferID[] allocatedBuffers;
+    
     this(Backend backend, OpNode root)
     {
         this.backend = backend;
         this.root = root;
+    }
+    
+    /**
+     * Free all allocated buffers from previous passes and clear caches.
+     */
+    private void cleanup()
+    {
+        foreach (buffer; allocatedBuffers)
+        {
+            backend.free(buffer);
+        }
+        allocatedBuffers.length = 0;
+        
+        forwardCache.clear();
+        savedInputsCache.clear();
+        savedOutputCache.clear();
+        gradientCache.clear();
     }
     
     /**
@@ -31,9 +51,8 @@ class Evaluator
      */
     TensorView materialize()
     {
-        forwardCache.clear();
-        savedInputsCache.clear();
-        savedOutputCache.clear();
+        // Clean up buffers from previous pass
+        cleanup();
         
         auto result = evaluateForward(root);
         
@@ -51,11 +70,14 @@ class Evaluator
     {
         assert(root in forwardCache, "Must call materialize() before backward()");
         
+        // Note: Don't call cleanup() here - we need forwardCache from materialize()
+        // Just clear gradientCache from previous backward() call
         gradientCache.clear();
         
         // Initialize root gradient to 1.0
         auto rootOutput = forwardCache[root];
         auto rootGradBuffer = backend.allocate(rootOutput.totalSize() * rootOutput.elementSize);
+        allocatedBuffers ~= rootGradBuffer;
         auto rootGrad = TensorView(
             rootGradBuffer,
             rootOutput.dims,
@@ -90,6 +112,7 @@ class Evaluator
             {
                 auto inputValue = forwardCache[input];
                 auto gradBuffer = backend.allocate(inputValue.totalSize() * inputValue.elementSize);
+                allocatedBuffers ~= gradBuffer;
                 gradInputs[i] = TensorView(
                     gradBuffer,
                     inputValue.dims,
@@ -133,6 +156,7 @@ class Evaluator
                     {
                         // Already has gradient - accumulate
                         auto temp = backend.allocate(param.grad.totalSize() * param.grad.elementSize);
+                        allocatedBuffers ~= temp;
                         auto tempView = TensorView(
                             temp,
                             param.grad.dims,
@@ -142,7 +166,7 @@ class Evaluator
                         );
                         backend.add(tempView, param.grad, gradInputs[i]);
                         backend.copy(param.grad, tempView);
-                        backend.free(temp);
+                        // Don't free temp here - it will be freed in cleanup()
                     }
                 }
                 else
@@ -152,6 +176,7 @@ class Evaluator
                     {
                         // Already has gradient - accumulate
                         auto temp = backend.allocate(gradInputs[i].totalSize() * gradInputs[i].elementSize);
+                        allocatedBuffers ~= temp;
                         auto tempView = TensorView(
                             temp,
                             gradInputs[i].dims,
@@ -161,8 +186,7 @@ class Evaluator
                         );
                         backend.add(tempView, gradientCache[input], gradInputs[i]);
                         
-                        // Free old gradient and replace with accumulated one
-                        backend.free(gradientCache[input].buffer);
+                        // Replace with accumulated gradient (old one will be freed in cleanup)
                         gradientCache[input] = tempView;
                     }
                     else
@@ -218,6 +242,7 @@ class Evaluator
                 totalSize *= dim;
             
             auto outputBuffer = backend.allocate(totalSize * inputValues[0].elementSize);
+            allocatedBuffers ~= outputBuffer;
             result = TensorView(
                 outputBuffer,
                 outputDims.idup,
