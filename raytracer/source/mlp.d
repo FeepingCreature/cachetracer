@@ -50,7 +50,7 @@ class SceneMLP {
         b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
-        optimizer = new SGD(backend, 0.00001f);  // Much lower learning rate
+        optimizer = new SGD(backend, 0.0001f);  // Much lower learning rate
     }
     
     void initializeWeights() {
