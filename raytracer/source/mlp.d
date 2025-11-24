@@ -71,15 +71,18 @@ class SceneMLP {
     // Forward pass
     auto forward(Input)(Input positions) {
         auto h1 = builder.matmul(positions, w1);
-        auto h1b = builder.add(h1, b1);
+        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(b1);
+        auto h1b = builder.add(h1, b1_broadcast);
         auto a1 = builder.relu(h1b);
         
         auto h2 = builder.matmul(a1, w2);
-        auto h2b = builder.add(h2, b2);
+        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(b2);
+        auto h2b = builder.add(h2, b2_broadcast);
         auto a2 = builder.relu(h2b);
         
         auto output = builder.matmul(a2, w3);
-        return builder.add(output, b3);
+        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(b3);
+        return builder.add(output, b3_broadcast);
     }
     
     // Train on samples: positions (N, 3) -> targets (N, 4)
