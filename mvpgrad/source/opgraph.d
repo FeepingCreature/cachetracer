@@ -738,6 +738,90 @@ class SliceNode : OpNode  // output = input[..., start:start+count, ...] along a
     }
 }
 
+class ConcatNode : OpNode  // output = concat(a, b, axis)
+{
+    size_t axis;
+    
+    this(size_t axis)
+    {
+        this.axis = axis;
+    }
+    
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "Concat requires 2 inputs");
+        backend.concat(output, inputValues[0], inputValues[1], axis);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 2, "Concat has 2 inputs");
+        assert(savedData.length == 2, "Concat needs saved inputs for shapes");
+        
+        auto a = savedData[0];
+        auto b = savedData[1];
+        
+        // Split gradient back to inputs
+        // grad_a = gradOutput[..., 0:a.dims[axis], ...]
+        // grad_b = gradOutput[..., a.dims[axis]:, ...]
+        
+        // Build slice ranges for grad_a
+        size_t[] aStarts = new size_t[gradOutput.dims.length];
+        size_t[] aEnds = new size_t[gradOutput.dims.length];
+        foreach (i; 0 .. gradOutput.dims.length)
+        {
+            aStarts[i] = 0;
+            aEnds[i] = (i == axis) ? a.dims[axis] : gradOutput.dims[i];
+        }
+        auto gradA_slice = backend.slice(gradOutput, aStarts, aEnds);
+        backend.copy(gradInputs[0], gradA_slice);
+        
+        // Build slice ranges for grad_b
+        size_t[] bStarts = new size_t[gradOutput.dims.length];
+        size_t[] bEnds = new size_t[gradOutput.dims.length];
+        foreach (i; 0 .. gradOutput.dims.length)
+        {
+            bStarts[i] = (i == axis) ? a.dims[axis] : 0;
+            bEnds[i] = gradOutput.dims[i];
+        }
+        auto gradB_slice = backend.slice(gradOutput, bStarts, bEnds);
+        backend.copy(gradInputs[1], gradB_slice);
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need input shapes
+    override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 2, "Concat requires 2 inputs");
+        auto a = inputValues[0];
+        auto b = inputValues[1];
+        
+        assert(axis < a.dims.length, "Axis out of bounds");
+        assert(a.dims.length == b.dims.length, "Inputs must have same rank");
+        
+        // Validate all dimensions except axis match
+        foreach (i; 0 .. a.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(a.dims[i] == b.dims[i], "Non-concat dimensions must match");
+            }
+        }
+        
+        // Output shape: same as inputs except concat axis is sum
+        size_t[] outputDims = a.dims.dup;
+        outputDims[axis] = a.dims[axis] + b.dims[axis];
+        
+        return outputDims;
+    }
+}
+
 class MatMulNode : OpNode  // output = a @ b
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)

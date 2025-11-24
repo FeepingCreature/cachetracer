@@ -648,6 +648,113 @@ static foreach (backendName; ["CPU", "GL"])
         backend.free(gradInputBuffer);
     }
 
+    @("ConcatNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create two 2x3 tensors
+        auto aBuffer = backend.allocate(6 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+        
+        auto bBuffer = backend.allocate(2 * float.sizeof);
+        auto bView = TensorView(bBuffer, [2UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [10.0f, 20.0f]);
+        
+        // Concat along axis 1 (columns): [2,3] + [2,1] -> [2,4]
+        auto outputBuffer = backend.allocate(8 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+        
+        auto concatNode = new ConcatNode(1);
+        concatNode.forward(backend, outputView, [aView, bView]);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 8 * float.sizeof);
+        
+        // Expected: [[1,2,3,10], [4,5,6,20]]
+        result.should.equal([1.0f, 2.0f, 3.0f, 10.0f, 4.0f, 5.0f, 6.0f, 20.0f]);
+        
+        backend.free(aBuffer);
+        backend.free(bBuffer);
+        backend.free(outputBuffer);
+    }
+
+    @("ConcatNode backward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create two input shapes
+        auto aBuffer = backend.allocate(6 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+        
+        auto bBuffer = backend.allocate(2 * float.sizeof);
+        auto bView = TensorView(bBuffer, [2UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [10.0f, 20.0f]);
+        
+        // Gradient output shape [2, 4] (concatenated)
+        auto gradOutputBuffer = backend.allocate(8 * float.sizeof);
+        auto gradOutputView = TensorView(gradOutputBuffer, [2UL, 4UL].idup, [4UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(gradOutputBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f]);
+        
+        // Gradient inputs
+        auto gradABuffer = backend.allocate(6 * float.sizeof);
+        auto gradAView = TensorView(gradABuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        
+        auto gradBBuffer = backend.allocate(2 * float.sizeof);
+        auto gradBView = TensorView(gradBBuffer, [2UL, 1UL].idup, [1UL, 1UL].idup, 0, float.sizeof);
+        
+        auto concatNode = new ConcatNode(1);
+        concatNode.backward(backend, [gradAView, gradBView], gradOutputView, [aView, bView]);
+        
+        auto resultA = cast(float[])backend.download(gradABuffer, 6 * float.sizeof);
+        auto resultB = cast(float[])backend.download(gradBBuffer, 2 * float.sizeof);
+        
+        // grad_a should be first 3 columns: [[1,2,3], [5,6,7]]
+        resultA.should.equal([1.0f, 2.0f, 3.0f, 5.0f, 6.0f, 7.0f]);
+        
+        // grad_b should be last column: [[4], [8]]
+        resultB.should.equal([4.0f, 8.0f]);
+        
+        backend.free(aBuffer);
+        backend.free(bBuffer);
+        backend.free(gradOutputBuffer);
+        backend.free(gradABuffer);
+        backend.free(gradBBuffer);
+    }
+
+    @("ConcatNode axis 0 concat with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+        
+        // Create two tensors with different first dimension
+        auto aBuffer = backend.allocate(6 * float.sizeof);
+        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(aBuffer, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+        
+        auto bBuffer = backend.allocate(3 * float.sizeof);
+        auto bView = TensorView(bBuffer, [1UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        backend.uploadFloats(bBuffer, [10.0f, 20.0f, 30.0f]);
+        
+        // Concat along axis 0 (rows): [2,3] + [1,3] -> [3,3]
+        auto outputBuffer = backend.allocate(9 * float.sizeof);
+        auto outputView = TensorView(outputBuffer, [3UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
+        
+        auto concatNode = new ConcatNode(0);
+        concatNode.forward(backend, outputView, [aView, bView]);
+        
+        auto result = cast(float[])backend.download(outputBuffer, 9 * float.sizeof);
+        
+        // Expected: [[1,2,3], [4,5,6], [10,20,30]]
+        result.should.equal([1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 10.0f, 20.0f, 30.0f]);
+        
+        backend.free(aBuffer);
+        backend.free(bBuffer);
+        backend.free(outputBuffer);
+    }
+
     @("MatMulNode batched forward pass with " ~ backendName ~ " backend")
     unittest
     {

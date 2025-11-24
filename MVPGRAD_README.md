@@ -144,6 +144,37 @@ The broadcast operation inserts a new dimension at the specified axis and repeat
 - `broadcast!(float, 1, v4)(input, 4)` on `(2, 3)` → `(2, 4, 3)` (insert 4 in middle)
 - `broadcast!(float, 0, value!"batch")(input, 32)` on `(3,)` → `(32, 3)` (variable batch size)
 
+### Concatenation
+
+Concatenate two tensors along a specified axis:
+
+```d
+enum v2 = value(2), v3 = value(3), v1 = value(1);
+
+auto a = builder.parameter!(float, v2, v3)([2, 3]);  // (2, 3)
+auto b = builder.parameter!(float, v2, v1)([2, 1]);  // (2, 1)
+
+// Concatenate along axis 1 (columns): (2,3) + (2,1) -> (2,4)
+auto result = builder.concat!1(a, b);  // (2, 4)
+
+// Expected output shape: (2, 3+1) = (2, 4)
+// [[a[0,0], a[0,1], a[0,2], b[0,0]],
+//  [a[1,0], a[1,1], a[1,2], b[1,0]]]
+```
+
+The concatenation axis dimension is the sum of the input dimensions at that axis. All other dimensions must match at compile time.
+
+**Syntax**: `concat!axis(a, b)`
+- `axis` - which dimension to concatenate along (compile-time constant)
+- `a`, `b` - tensors to concatenate (must have same rank)
+- All dimensions except `axis` must match
+- Output dimension at `axis` is `a.dims[axis] + b.dims[axis]`
+
+**Example shapes**:
+- `concat!0(a, b)` on `(2, 3)` + `(1, 3)` → `(3, 3)` (concatenate rows)
+- `concat!1(a, b)` on `(2, 3)` + `(2, 1)` → `(2, 4)` (concatenate columns)
+- `concat!2(a, b)` on `(2, 3, 4)` + `(2, 3, 2)` → `(2, 3, 6)` (concatenate along last axis)
+
 ### Matrix Operations
 
 ```d

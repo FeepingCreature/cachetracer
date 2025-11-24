@@ -231,6 +231,48 @@ struct TypedBuilder
         
         return TypedNode!(T, OutputShapes)(node, outputDims);
     }
+    
+    // Concatenate - join two tensors along an axis
+    // Example: concat(<3, 4>, <3, 1>, axis=1) -> <3, 5>
+    // The concatenated dimension (SizeA + SizeB) must be provided as ConcatSize
+    auto concat(size_t axis, A, B)(A a, B b)
+    if (is(A: TypedNode!(T, ShapesA), T, ShapesA...)
+        && is(B: TypedNode!(T, ShapesB), ShapesB...))
+    {
+        import std.traits : TemplateArgsOf;
+
+        alias T = TemplateArgsOf!A[0];
+        alias ShapesA = TemplateArgsOf!A[1 .. $];
+        alias ShapesB = TemplateArgsOf!B[1 .. $];
+
+        // Validate ranks match
+        static assert(ShapesA.length == ShapesB.length, "Inputs must have same rank");
+        static assert(axis < ShapesA.length, "Axis out of bounds");
+        
+        // Validate non-concat dimensions match at compile time
+        static foreach (i; 0 .. ShapesA.length)
+        {
+            static if (i != axis)
+            {
+                static assert(ShapesA[i] == ShapesB[i],
+                    "Dimension " ~ i.stringof ~ " must match for concat");
+            }
+        }
+        
+        enum ConcatSize = ShapesA[axis] + ShapesB[axis];
+        
+        auto node = new ConcatNode(axis);
+        node.inputs = [a.node, b.node];
+        
+        // Build output dimensions: same as a except concat axis
+        size_t[ShapesA.length] outputDims = a.dims;
+        outputDims[axis] = a.dims[axis] + b.dims[axis];
+        
+        // Build output shape type: replace concat axis dimension
+        alias OutputShapes = AliasSeq!(ShapesA[0..axis], ConcatSize, ShapesA[axis+1..$]);
+        
+        return TypedNode!(T, OutputShapes)(node, outputDims);
+    }
 }
 
 @("TypedBuilder parameter creation")
@@ -350,4 +392,40 @@ unittest
         107.0f, 208.0f, 309.0f,
         110.0f, 211.0f, 312.0f
     ]);
+}
+
+@("TypedBuilder concat operation")
+unittest
+{
+    import evaluator : Evaluator;
+    import dshould;
+    
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
+    
+    // Concatenate two tensors along last axis
+    // a: <2, 3>, b: <2, 1> -> result: <2, 4>
+    
+    enum v2 = value(2);
+    enum v3 = value(3);
+    enum v1 = value(1);
+    enum v4 = value(4);  // 3 + 1 = 4
+    
+    auto a = builder.parameter!(float, v2, v3)([2, 3], false);
+    auto b = builder.parameter!(float, v2, v1)([2, 1], false);
+    
+    builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+    builder.upload(b, [10.0f, 20.0f]);
+    
+    // Concat along axis 1 (columns)
+    auto result = builder.concat!1(a, b);
+    
+    // Execute
+    auto eval = new Evaluator(backend, result.node);
+    auto output = eval.materialize();
+    
+    auto resultData = cast(float[])backend.download(output.buffer, 8 * float.sizeof);
+    
+    // Expected: [[1,2,3,10], [4,5,6,20]]
+    resultData.should.equal([1.0f, 2.0f, 3.0f, 10.0f, 4.0f, 5.0f, 6.0f, 20.0f]);
 }

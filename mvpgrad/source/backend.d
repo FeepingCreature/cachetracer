@@ -168,6 +168,9 @@ interface Backend
     // Max backward: set gradient where input == max_output
     void maxBackward(TensorView gradInput, TensorView gradOutput, TensorView input, TensorView output, size_t axis);
     
+    // Concatenate two tensors along an axis
+    void concat(TensorView output, TensorView a, TensorView b, size_t axis);
+    
     // Movement operations (these just create new views, no data movement)
     TensorView reshape(TensorView input, size_t[] newDims);
     TensorView permute(TensorView input, size_t[] axes);
@@ -704,6 +707,69 @@ class CPUBackend : Backend
             }
             
             inIter.popFront();
+        }
+    }
+    
+    void concat(TensorView output, TensorView a, TensorView b, size_t axis)
+    {
+        assert(output.elementSize == float.sizeof);
+        assert(a.elementSize == float.sizeof);
+        assert(b.elementSize == float.sizeof);
+        assert(axis < a.dims.length, "Axis out of bounds");
+        assert(a.dims.length == b.dims.length, "Tensors must have same rank");
+        assert(a.dims.length == output.dims.length, "Output must have same rank as inputs");
+        
+        // Validate all dimensions except axis match
+        foreach (i; 0 .. a.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(a.dims[i] == b.dims[i], format!"Dimension %d must match: %d vs %d"(i, a.dims[i], b.dims[i]));
+                assert(output.dims[i] == a.dims[i], format!"Output dimension %d must match input: %d vs %d"(i, output.dims[i], a.dims[i]));
+            }
+        }
+        
+        // Validate concatenated dimension
+        assert(output.dims[axis] == a.dims[axis] + b.dims[axis],
+               format!"Output dimension %d must be sum of inputs: %d != %d + %d"(axis, output.dims[axis], a.dims[axis], b.dims[axis]));
+        
+        auto outData = cast(float*)buffers[output.buffer.id].ptr;
+        auto aData = cast(float*)buffers[a.buffer.id].ptr;
+        auto bData = cast(float*)buffers[b.buffer.id].ptr;
+        
+        // Copy data from a into output[..., 0:a.dims[axis], ...]
+        auto aIter = StrideIterator(a);
+        while (!aIter.empty)
+        {
+            auto aIndices = aIter.indices();
+            
+            // Calculate output index (same indices as a)
+            size_t outIdx = output.offset;
+            foreach (i; 0 .. a.dims.length)
+            {
+                outIdx += aIndices[i] * output.strides[i];
+            }
+            
+            outData[outIdx] = aData[aIter.front];
+            aIter.popFront();
+        }
+        
+        // Copy data from b into output[..., a.dims[axis]:a.dims[axis]+b.dims[axis], ...]
+        auto bIter = StrideIterator(b);
+        while (!bIter.empty)
+        {
+            auto bIndices = bIter.indices();
+            
+            // Calculate output index (offset by a.dims[axis] along concat axis)
+            size_t outIdx = output.offset;
+            foreach (i; 0 .. b.dims.length)
+            {
+                size_t outAxisIdx = (i == axis) ? (bIndices[i] + a.dims[axis]) : bIndices[i];
+                outIdx += outAxisIdx * output.strides[i];
+            }
+            
+            outData[outIdx] = bData[bIter.front];
+            bIter.popFront();
         }
     }
     

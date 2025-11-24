@@ -816,6 +816,111 @@ void main() {
     }
     
     /**
+     * Generate GLSL shader for concat operation.
+     * Concatenates two tensors along a specified axis.
+     */
+    private string generateConcatShader(size_t rank, size_t axis)
+    {
+        string dimUniforms = "";
+        foreach (i; 1 .. rank)
+        {
+            dimUniforms ~= format!"uniform uint out_dim%d;\n"(i);
+        }
+        
+        string strideUniforms = "";
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint a_stride%d;\n"(i);
+        }
+        foreach (i; 0 .. rank)
+        {
+            strideUniforms ~= format!"uniform uint b_stride%d;\n"(i);
+        }
+        
+        // Decompose output linear index
+        string indexDecomp = "    // Decompose output linear index\n";
+        indexDecomp ~= "    uint out_indices[" ~ rank.to!string ~ "];\n";
+        indexDecomp ~= "    uint temp = linear_idx;\n";
+        
+        foreach_reverse (i; 0 .. rank)
+        {
+            if (i == 0)
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(i);
+            }
+            else
+            {
+                indexDecomp ~= format!"    out_indices[%d] = temp %% out_dim%d;\n"(i, i);
+                indexDecomp ~= format!"    temp /= out_dim%d;\n"(i);
+            }
+        }
+        
+        // Calculate output index
+        string outIndexCalc = "    uint out_idx = out_offset";
+        foreach (i; 0 .. rank)
+        {
+            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(i, i);
+        }
+        outIndexCalc ~= ";\n";
+        
+        // Determine which input to read from based on axis position
+        string inputSelect = format!"    // Select input based on position on concat axis\n";
+        inputSelect ~= format!"    if (out_indices[%d] < a_size_on_axis) {\n"(axis);
+        inputSelect ~= "        // Read from a\n";
+        inputSelect ~= "        uint a_idx = a_offset";
+        foreach (i; 0 .. rank)
+        {
+            inputSelect ~= format!" + out_indices[%d] * a_stride%d"(i, i);
+        }
+        inputSelect ~= ";\n";
+        inputSelect ~= "        out_buf.data[out_idx] = a_buf.data[a_idx];\n";
+        inputSelect ~= "    } else {\n";
+        inputSelect ~= "        // Read from b (offset index by a_size_on_axis)\n";
+        inputSelect ~= "        uint b_indices[" ~ rank.to!string ~ "];\n";
+        foreach (i; 0 .. rank)
+        {
+            if (i == axis)
+            {
+                inputSelect ~= format!"        b_indices[%d] = out_indices[%d] - a_size_on_axis;\n"(i, i);
+            }
+            else
+            {
+                inputSelect ~= format!"        b_indices[%d] = out_indices[%d];\n"(i, i);
+            }
+        }
+        inputSelect ~= "        uint b_idx = b_offset";
+        foreach (i; 0 .. rank)
+        {
+            inputSelect ~= format!" + b_indices[%d] * b_stride%d"(i, i);
+        }
+        inputSelect ~= ";\n";
+        inputSelect ~= "        out_buf.data[out_idx] = b_buf.data[b_idx];\n";
+        inputSelect ~= "    }\n";
+        
+        return format!q{#version 430
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
+layout(std430, binding = 2) buffer InputB { float data[]; } b_buf;
+
+uniform uint out_offset, a_offset, b_offset;
+uniform uint total_size;
+uniform uint a_size_on_axis;
+%s%s
+void main() {
+    uint linear_idx = gl_GlobalInvocationID.x;
+    if (linear_idx >= total_size) return;
+
+%s%s%s
+}}(dimUniforms, strideUniforms, indexDecomp, outIndexCalc, inputSelect);
+    }
+    
+    /**
      * Generate GLSL shader for batched matrix multiplication.
      */
     private string generateMatmulShader(size_t numBatchDims, size_t M, size_t K, size_t N)
@@ -1153,6 +1258,70 @@ void main() {
         
         // Dispatch: one thread per input element
         const numWorkGroups = (input.totalSize() + 255) / 256;
+        shader.dispatch(cast(uint)numWorkGroups);
+    }
+    
+    void concat(TensorView output, TensorView a, TensorView b, size_t axis)
+    {
+        import gl;
+        
+        assert(output.buffer.id in bufferMap);
+        assert(a.buffer.id in bufferMap);
+        assert(b.buffer.id in bufferMap);
+        assert(axis < a.dims.length, "Axis out of bounds");
+        assert(a.dims.length == b.dims.length, "Tensors must have same rank");
+        assert(a.dims.length == output.dims.length, "Output must have same rank as inputs");
+        
+        // Validate dimensions match (except concat axis)
+        foreach (i; 0 .. a.dims.length)
+        {
+            if (i != axis)
+            {
+                assert(a.dims[i] == b.dims[i], format!"Dimension %d must match"(i));
+                assert(output.dims[i] == a.dims[i], format!"Output dimension %d must match"(i));
+            }
+        }
+        assert(output.dims[axis] == a.dims[axis] + b.dims[axis], "Output concat dimension must be sum");
+        
+        // Generate concat shader with lightweight cache key
+        string cacheKey = format!"concat_rank%d_axis%d"(a.dims.length, axis);
+        auto shader = getShader(cacheKey, generateConcatShader(a.dims.length, axis));
+        shader.use();
+        
+        // Bind buffers
+        shader.bindSSBO(0, bufferMap[output.buffer.id]);
+        shader.bindSSBO(1, bufferMap[a.buffer.id]);
+        shader.bindSSBO(2, bufferMap[b.buffer.id]);
+        
+        // Set uniforms
+        shader.setUniform("out_offset", cast(uint)output.offset);
+        shader.setUniform("a_offset", cast(uint)a.offset);
+        shader.setUniform("b_offset", cast(uint)b.offset);
+        shader.setUniform("total_size", cast(uint)output.totalSize());
+        shader.setUniform("a_size_on_axis", cast(uint)a.dims[axis]);
+        
+        // Set dimension sizes (skip dim0 - not used in shader)
+        foreach (i; 1 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_dim%d"(i), cast(uint)output.dims[i]);
+        }
+        
+        // Set strides
+        foreach (i; 0 .. output.dims.length)
+        {
+            shader.setUniform(format!"out_stride%d"(i), cast(uint)output.strides[i]);
+        }
+        foreach (i; 0 .. a.dims.length)
+        {
+            shader.setUniform(format!"a_stride%d"(i), cast(uint)a.strides[i]);
+        }
+        foreach (i; 0 .. b.dims.length)
+        {
+            shader.setUniform(format!"b_stride%d"(i), cast(uint)b.strides[i]);
+        }
+        
+        // Dispatch: one thread per output element
+        const numWorkGroups = (output.totalSize() + 255) / 256;
         shader.dispatch(cast(uint)numWorkGroups);
     }
     
