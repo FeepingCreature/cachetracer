@@ -303,17 +303,11 @@ static foreach (backendName; ["CPU", "GL"])
         
         // Create graph: loss = broadcast(a, axis=0, size=3)^2
         // a: [2] -> broadcast to [3, 2] -> square
-        auto aBuffer = backend.allocate(2 * float.sizeof);
-        auto aGradBuffer = backend.allocate(2 * float.sizeof);
-        auto aView = TensorView(aBuffer, [2UL].idup, [1UL].idup, 0, float.sizeof);
-        auto aGradView = TensorView(aGradBuffer, [2UL].idup, [1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(aBuffer, [1.5f, 2.5f]);
-        backend.zero(aGradView);
-        auto a = new ParameterNode(aView, aGradView);
+        auto a = TestParam.create(backend, 2, [1.5f, 2.5f]);
         
         // Build graph: broadcast(a)^2
         auto broadcast = new BroadcastNode(0, 3);  // [2] -> [3, 2]
-        broadcast.inputs = [a];
+        broadcast.inputs = [a.node];
         auto square = new MulNode();
         square.inputs = [broadcast, broadcast];
         
@@ -322,17 +316,15 @@ static foreach (backendName; ["CPU", "GL"])
         eval.materialize();
         eval.backward();
         
-        auto aGrad = cast(float[])backend.download(aGradBuffer, 2 * float.sizeof);
-        
         // Check numerical gradients
         foreach (i; 0 .. 2)
         {
-            float numGrad = numericalGradient(backend, a, square, i);
+            float numGrad = numericalGradient(backend, a.node, square, i);
+            auto aGrad = a.downloadGrad(backend);
             aGrad[i].should.be.approximately(numGrad, error=0.1);
         }
         
-        backend.free(aBuffer);
-        backend.free(aGradBuffer);
+        a.cleanup(backend);
     }
 
     @("Gradient checking - MatMul with " ~ backendName ~ " backend")
@@ -344,25 +336,19 @@ static foreach (backendName; ["CPU", "GL"])
     
         // Create graph: loss = (a @ b)^2
         // a: 2x3, b: 3x2
-        auto aBuffer = backend.allocate(6 * float.sizeof);
-        auto aGradBuffer = backend.allocate(6 * float.sizeof);
-        auto aView = TensorView(aBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-        auto aGradView = TensorView(aGradBuffer, [2UL, 3UL].idup, [3UL, 1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(aBuffer, canonicalData(6));  // [1, 2, 3, 4, 5, 6]
-        backend.zero(aGradView);
-        auto a = new ParameterNode(aView, aGradView);
+        auto a = TestTensor.create(backend, [2, 3], canonicalData(6));  // [1, 2, 3, 4, 5, 6]
+        auto aGrad = TestTensor.create(backend, [2, 3]);
+        backend.zero(aGrad.view);
+        auto aParam = new ParameterNode(a.view, aGrad.view);
 
-        auto bBuffer = backend.allocate(6 * float.sizeof);
-        auto bGradBuffer = backend.allocate(6 * float.sizeof);
-        auto bView = TensorView(bBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
-        auto bGradView = TensorView(bGradBuffer, [3UL, 2UL].idup, [2UL, 1UL].idup, 0, float.sizeof);
-        backend.uploadFloats(bBuffer, [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f]);
-        backend.zero(bGradView);
-        auto b = new ParameterNode(bView, bGradView);
+        auto b = TestTensor.create(backend, [3, 2], [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f]);
+        auto bGrad = TestTensor.create(backend, [3, 2]);
+        backend.zero(bGrad.view);
+        auto bParam = new ParameterNode(b.view, bGrad.view);
 
         // Build graph: (a @ b)^2
         auto matmul = new MatMulNode();
-        matmul.inputs = [a, b];
+        matmul.inputs = [aParam, bParam];
         auto square = new MulNode();
         square.inputs = [matmul, matmul];
 
@@ -371,18 +357,23 @@ static foreach (backendName; ["CPU", "GL"])
         eval.materialize();
         eval.backward();
 
-        auto aGrad = cast(float[])backend.download(aGradBuffer, 6 * float.sizeof);
-        auto bGrad = cast(float[])backend.download(bGradBuffer, 6 * float.sizeof);
+        auto aGradData = aGrad.download(backend);
+        auto bGradData = bGrad.download(backend);
 
         // Check numerical gradients
         foreach (i; 0 .. 6)
         {
-            float numGradA = numericalGradient(backend, a, square, i);
-            float numGradB = numericalGradient(backend, b, square, i);
+            float numGradA = numericalGradient(backend, aParam, square, i);
+            float numGradB = numericalGradient(backend, bParam, square, i);
 
-            aGrad[i].should.be.approximately(numGradA, error=0.2);
-            bGrad[i].should.be.approximately(numGradB, error=0.2);
+            aGradData[i].should.be.approximately(numGradA, error=0.2);
+            bGradData[i].should.be.approximately(numGradB, error=0.2);
         }
+        
+        a.cleanup(backend);
+        aGrad.cleanup(backend);
+        b.cleanup(backend);
+        bGrad.cleanup(backend);
     }
 
     @("Gradient checking - Sin with " ~ backendName ~ " backend")

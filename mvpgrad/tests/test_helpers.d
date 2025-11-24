@@ -116,6 +116,72 @@ struct TestOutput
 }
 
 /**
+ * Test fixture for creating multi-dimensional tensor views with data.
+ * Handles the common pattern of allocate->create view->upload data.
+ */
+struct TestTensor
+{
+    BufferID buffer;
+    TensorView view;
+    
+    /**
+     * Create a tensor with specified dimensions and optional initial data.
+     * 
+     * Params:
+     *   backend = Backend to allocate on
+     *   dims = Tensor dimensions (e.g., [2, 3] for 2x3 matrix)
+     *   data = Initial data (must match total size if provided)
+     * 
+     * Returns: TestTensor with buffer allocated and view created
+     */
+    static TestTensor create(Backend backend, size_t[] dims, float[] data = null)
+    {
+        TestTensor tensor;
+        
+        // Calculate strides (row-major)
+        size_t[] strides = new size_t[dims.length];
+        if (dims.length > 0)
+        {
+            strides[$ - 1] = 1;
+            foreach_reverse (i; 0 .. dims.length - 1)
+                strides[i] = strides[i + 1] * dims[i + 1];
+        }
+        
+        // Calculate total size
+        size_t totalSize = 1;
+        foreach (dim; dims)
+            totalSize *= dim;
+        
+        tensor.buffer = backend.allocate(totalSize * float.sizeof);
+        tensor.view = TensorView(
+            tensor.buffer,
+            dims.idup,
+            strides.idup,
+            0,
+            float.sizeof
+        );
+        
+        if (data !is null)
+        {
+            assert(data.length == totalSize, "Data length must match tensor size");
+            backend.uploadFloats(tensor.buffer, data);
+        }
+        
+        return tensor;
+    }
+    
+    void cleanup(Backend backend)
+    {
+        backend.free(buffer);
+    }
+    
+    float[] download(Backend backend)
+    {
+        return cast(float[])backend.download(buffer, view.totalSize() * float.sizeof);
+    }
+}
+
+/**
  * Helper to test a simple unary operation forward pass.
  * Reduces boilerplate for operations that don't need backward testing.
  */
