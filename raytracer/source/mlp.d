@@ -175,18 +175,37 @@ class TwoStageMLP {
     
     /**
      * Train both stages end-to-end
+     * KEY TRICK: Coarse stage gets randomly offset positions to force it to learn
+     * smooth/low-frequency scene features. Fine stage gets exact positions to add details.
      */
     void train(float[] positions, float[] targets, size_t batchSize) {
-        auto encoded = applyPositionalEncoding(positions, batchSize);
+        import std.random : uniform;
         
-        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
-        builder.upload(posParam, encoded);
+        // Create jittered positions for coarse stage (offset by random amount)
+        float[] jitteredPositions = new float[positions.length];
+        float jitterScale = 0.1f;  // How much to randomly offset (in world units)
         
-        // Coarse stage
-        auto state = forwardCoarse(posParam, batchSize);
+        foreach (i; 0 .. batchSize) {
+            jitteredPositions[i * 3 + 0] = positions[i * 3 + 0] + uniform(-jitterScale, jitterScale);
+            jitteredPositions[i * 3 + 1] = positions[i * 3 + 1] + uniform(-jitterScale, jitterScale);
+            jitteredPositions[i * 3 + 2] = positions[i * 3 + 2] + uniform(-jitterScale, jitterScale);
+        }
         
-        // Concatenate state with position encoding for fine stage (all on GPU!)
-        auto concatenated = builder.concat!1(state, posParam);  // (batch, 8+36=44)
+        // Encode both exact and jittered positions
+        auto encodedExact = applyPositionalEncoding(positions, batchSize);
+        auto encodedJittered = applyPositionalEncoding(jitteredPositions, batchSize);
+        
+        // Coarse stage: uses jittered positions (forces it to learn smooth features)
+        auto posParamJittered = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
+        builder.upload(posParamJittered, encodedJittered);
+        auto state = forwardCoarse(posParamJittered, batchSize);
+        
+        // Fine stage: uses exact positions (can learn precise details)
+        auto posParamExact = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
+        builder.upload(posParamExact, encodedExact);
+        
+        // Concatenate state with EXACT position encoding for fine stage
+        auto concatenated = builder.concat!1(state, posParamExact);  // (batch, 8+36=44)
         
         auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(targetParam, targets);
