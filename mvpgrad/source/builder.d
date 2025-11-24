@@ -201,18 +201,28 @@ struct TypedBuilder
     }
     
     // Broadcast - insert a new dimension with specified size
-    // Example: broadcast(<Y>, axis=0, N) -> <N, Y>
+    // Example: broadcast(<Y>, axis=0, N, runtimeSize=4) -> <N, Y>
+    // Note: runtimeSize must match N if N is a constant, or provide the actual size if N is a variable
     auto broadcast(T, size_t axis, Value N, Shapes...)(
-        TypedNode!(T, Shapes) input)
+        TypedNode!(T, Shapes) input,
+        size_t runtimeSize)
     {
-        auto node = new BroadcastNode(axis, N.coefficient);
+        // Validate if N is a constant
+        static if (N.variables.length == 0)
+        {
+            assert(runtimeSize == N.coefficient,
+                   "Runtime size " ~ runtimeSize.to!string ~ 
+                   " does not match compile-time constant " ~ N.coefficient.to!string);
+        }
+        
+        auto node = new BroadcastNode(axis, runtimeSize);
         node.inputs = [input.node];
         
-        // Build output dimensions: insert N at axis position
+        // Build output dimensions: insert runtimeSize at axis position
         size_t[Shapes.length + 1] outputDims;
         static foreach (i; 0 .. axis)
             outputDims[i] = input.dims[i];
-        outputDims[axis] = N.coefficient;
+        outputDims[axis] = runtimeSize;
         static foreach (i; axis .. Shapes.length)
             outputDims[i + 1] = input.dims[i];
         
@@ -322,7 +332,7 @@ unittest
     builder.upload(b, [100.0f, 200.0f, 300.0f]);
     
     // Broadcast b from <3> to <4, 3>
-    auto b_broadcast = builder.broadcast!(float, 0, v4)(b);
+    auto b_broadcast = builder.broadcast!(float, 0, v4)(b, 4);
     
     // Add: a + b_broadcast
     auto result = builder.add(a, b_broadcast);
