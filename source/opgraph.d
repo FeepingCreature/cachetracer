@@ -641,10 +641,38 @@ class SliceNode : OpNode  // output = input[..., start:start+count, ...] along a
         TensorView[] savedData
     )
     {
-        // TODO: Implement backward pass
-        // This requires scattering gradOutput into the sliced region of gradInput
-        // (zeros elsewhere) - essentially the inverse of concat
-        assert(false, "SliceNode backward not yet implemented");
+        assert(gradInputs.length == 1, "Slice has 1 input");
+        assert(savedData.length == 1, "Slice needs saved input for shape");
+        
+        auto input = savedData[0];
+        auto gradInput = gradInputs[0];
+        
+        // Zero the entire gradient input
+        backend.zero(gradInput);
+        
+        // Build start/end arrays for slicing gradInput (same region as forward)
+        size_t[] starts = new size_t[input.dims.length];
+        size_t[] ends = new size_t[input.dims.length];
+        
+        foreach (i; 0 .. input.dims.length)
+        {
+            if (i == axis)
+            {
+                starts[i] = start;
+                ends[i] = start + count;
+            }
+            else
+            {
+                starts[i] = 0;
+                ends[i] = input.dims[i];
+            }
+        }
+        
+        // Create sliced view of gradInput (same region as forward slice)
+        auto gradInputSlice = backend.slice(gradInput, starts, ends);
+        
+        // Copy gradOutput into the sliced region (scatter gradient back)
+        backend.copy(gradInputSlice, gradOutput);
     }
     
     override bool needsSavedInputs() { return true; }  // Need input shape for backward
