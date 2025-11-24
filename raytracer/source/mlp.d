@@ -125,7 +125,7 @@ class TwoStageMLP {
      * Input: separate x, y, z coordinate tensors (batch, 1) each
      * Output: encoded positions (batch, 36)
      * 
-     * Uses static foreach to build concatenation - each concat has its own inferred type
+     * Uses compile-time recursion - each function call has its own inferred type
      */
     auto buildPositionalEncodingGPU(XType, YType, ZType)(
         XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
@@ -147,38 +147,65 @@ class TwoStageMLP {
             return Features(builder.sin(scaled), builder.cos(scaled));
         }
         
-        // Start with first feature: sin(x * π)
-        auto feat0 = makeFeatures(xCoords, 0);
-        auto result = feat0.sin;
-        
-        // Concatenate all 36 features using static foreach (type inference handles shape changes)
-        result = builder.concat!1(result, feat0.cos);
-        
-        static foreach (level; 1 .. L) {
-            {
+        // Compile-time recursive functions to build encoding
+        auto appendXCoordFeatures(size_t level)() {
+            static if (level == 0) {
+                // Base case: sin and cos for X level 0
+                auto feat = makeFeatures(xCoords, 0);
+                return builder.concat!1(feat.sin, feat.cos);
+            } else static if (level < L) {
+                auto prev = appendXCoordFeatures!(level - 1)();
                 auto feat = makeFeatures(xCoords, level);
-                result = builder.concat!1(result, feat.sin);
-                result = builder.concat!1(result, feat.cos);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else {
+                // Done with X, move to Y
+                return appendYCoordFeatures!0();
             }
         }
         
-        static foreach (level; 0 .. L) {
-            {
+        auto appendYCoordFeatures(size_t level)() {
+            static if (level == 0) {
+                // Get end of X chain, add Y level 0
+                auto prev = appendXCoordFeatures!(L - 1)();
+                auto feat = makeFeatures(yCoords, 0);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else static if (level < L) {
+                auto prev = appendYCoordFeatures!(level - 1)();
                 auto feat = makeFeatures(yCoords, level);
-                result = builder.concat!1(result, feat.sin);
-                result = builder.concat!1(result, feat.cos);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else {
+                // Done with Y, move to Z
+                return appendZCoordFeatures!0();
             }
         }
         
-        static foreach (level; 0 .. L) {
-            {
+        auto appendZCoordFeatures(size_t level)() {
+            static if (level == 0) {
+                // Get end of Y chain, add Z level 0
+                auto prev = appendYCoordFeatures!(L - 1)();
+                auto feat = makeFeatures(zCoords, 0);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else static if (level < L) {
+                auto prev = appendZCoordFeatures!(level - 1)();
                 auto feat = makeFeatures(zCoords, level);
-                result = builder.concat!1(result, feat.sin);
-                result = builder.concat!1(result, feat.cos);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else {
+                static assert(false, "Should not reach here");
             }
         }
         
-        return result;
+        // Start the recursion at the end: Z level L-1 
+        return appendZCoordFeatures!(L - 1)();
     }
     
     /**
@@ -480,7 +507,7 @@ class SceneMLP {
      * Input: separate x, y, z coordinate tensors (batch, 1) each
      * Output: encoded positions (batch, 36)
      * 
-     * Uses static foreach to build concatenation - each concat has its own inferred type
+     * Uses compile-time recursion - each function call has its own inferred type
      */
     auto buildPositionalEncodingGPU(XType, YType, ZType)(
         XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
@@ -502,38 +529,65 @@ class SceneMLP {
             return Features(builder.sin(scaled), builder.cos(scaled));
         }
         
-        // Start with first feature: sin(x * π)
-        auto feat0 = makeFeatures(xCoords, 0);
-        auto result = feat0.sin;
-        
-        // Concatenate all 36 features using static foreach (type inference handles shape changes)
-        result = builder.concat!1(result, feat0.cos);
-        
-        static foreach (level; 1 .. L) {
-            {
+        // Compile-time recursive functions to build encoding
+        auto appendXCoordFeatures(size_t level)() {
+            static if (level == 0) {
+                // Base case: sin and cos for X level 0
+                auto feat = makeFeatures(xCoords, 0);
+                return builder.concat!1(feat.sin, feat.cos);
+            } else static if (level < L) {
+                auto prev = appendXCoordFeatures!(level - 1)();
                 auto feat = makeFeatures(xCoords, level);
-                result = builder.concat!1(result, feat.sin);
-                result = builder.concat!1(result, feat.cos);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else {
+                // Done with X, move to Y
+                return appendYCoordFeatures!0();
             }
         }
         
-        static foreach (level; 0 .. L) {
-            {
+        auto appendYCoordFeatures(size_t level)() {
+            static if (level == 0) {
+                // Get end of X chain, add Y level 0
+                auto prev = appendXCoordFeatures!(L - 1)();
+                auto feat = makeFeatures(yCoords, 0);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else static if (level < L) {
+                auto prev = appendYCoordFeatures!(level - 1)();
                 auto feat = makeFeatures(yCoords, level);
-                result = builder.concat!1(result, feat.sin);
-                result = builder.concat!1(result, feat.cos);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else {
+                // Done with Y, move to Z
+                return appendZCoordFeatures!0();
             }
         }
         
-        static foreach (level; 0 .. L) {
-            {
+        auto appendZCoordFeatures(size_t level)() {
+            static if (level == 0) {
+                // Get end of Y chain, add Z level 0
+                auto prev = appendYCoordFeatures!(L - 1)();
+                auto feat = makeFeatures(zCoords, 0);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else static if (level < L) {
+                auto prev = appendZCoordFeatures!(level - 1)();
                 auto feat = makeFeatures(zCoords, level);
-                result = builder.concat!1(result, feat.sin);
-                result = builder.concat!1(result, feat.cos);
+                auto withSin = builder.concat!1(prev, feat.sin);
+                auto withCos = builder.concat!1(withSin, feat.cos);
+                return withCos;
+            } else {
+                static assert(false, "Should not reach here");
             }
         }
         
-        return result;
+        // Start the recursion at the end: Z level L-1 
+        return appendZCoordFeatures!(L - 1)();
     }
     
     // Forward pass
