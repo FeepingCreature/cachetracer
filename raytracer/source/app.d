@@ -269,15 +269,35 @@ void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width,
     
     fineRaymarchTime = sw.peek();
     
-    // Apply positional encoding to fine positions
-    sw.reset();
-    sw.start();
-    auto encodedFine = TwoStageMLP.applyPositionalEncoding(finePositions, width * height);
-    posEncTime = sw.peek();
-    
     // Build concatenated input: [state, pos_enc] for each pixel
+    // Note: Positional encoding is now done on GPU, so we just need state vectors
     sw.reset();
     sw.start();
+    
+    // Split fine positions for GPU encoding
+    float[] xFine, yFine, zFine;
+    TwoStageMLP.splitPositions(finePositions, width * height, xFine, yFine, zFine);
+    
+    posEncTime = sw.peek();
+    sw.reset();
+    sw.start();
+    
+    // Upload and encode on GPU
+    import evaluator;
+    auto xParamFine = mlp.builder.parameter!(float, mlp.vBatch, mlp.value(1))([width * height, 1], false);
+    auto yParamFine = mlp.builder.parameter!(float, mlp.vBatch, mlp.value(1))([width * height, 1], false);
+    auto zParamFine = mlp.builder.parameter!(float, mlp.vBatch, mlp.value(1))([width * height, 1], false);
+    mlp.builder.upload(xParamFine, xFine);
+    mlp.builder.upload(yParamFine, yFine);
+    mlp.builder.upload(zParamFine, zFine);
+    
+    auto encodedFineGPU = mlp.buildPositionalEncodingGPU(xParamFine, yParamFine, zParamFine, width * height);
+    
+    // Download encoded positions (we need to concatenate with state on CPU for now)
+    auto evalEnc = new Evaluator(mlp.backend, encodedFineGPU.node);
+    auto encView = evalEnc.materialize();
+    auto encodedFine = cast(float[])mlp.backend.download(encView.buffer, width * height * 36 * float.sizeof);
+    evalEnc.cleanup();
     
     concatenatedInputs.length = width * height * 44;  // 8 state + 36 pos_enc
     

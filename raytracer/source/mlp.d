@@ -129,6 +129,10 @@ class TwoStageMLP {
         XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
     ) {
         import std.math : PI;
+        import std.algorithm : map;
+        import std.range : iota;
+        import std.array : array, join;
+        import std.typecons : tuple;
         
         // Collect all sin/cos features
         auto allFeatures = [
@@ -259,7 +263,7 @@ class TwoStageMLP {
         // Fine stage: uses exact positions (can learn precise details)
         
         // Concatenate state with EXACT position encoding for fine stage
-        auto concatenated = builder.concat!1(state, posParamExact);  // (batch, 8+36=44)
+        auto concatenated = builder.concat!1(state, encodedExact);  // (batch, 8+36=44)
         
         auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(targetParam, targets);
@@ -467,9 +471,9 @@ class SceneMLP {
         XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
     ) {
         import std.math : PI;
-        import std.algorithm : map, join;
+        import std.algorithm : map;
         import std.range : iota;
-        import std.array : array;
+        import std.array : array, join;
         import std.typecons : tuple;
         
         // Collect all sin/cos features
