@@ -59,7 +59,7 @@ class GLBackend : Backend
     BufferID allocate(size_t bytes)
     {
         import gl;
-        
+
         auto id = BufferID(nextID++);
         
         GLuint buffer;

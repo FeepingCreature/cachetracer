@@ -31,7 +31,7 @@ class Evaluator
     /**
      * Free all allocated buffers from previous passes and clear caches.
      */
-    private void cleanup()
+    public void cleanup()
     {
         foreach (buffer; allocatedBuffers)
         {
@@ -208,61 +208,58 @@ class Evaluator
         if (node in forwardCache)
             return forwardCache[node];
         
-        TensorView result;
-        
         if (auto param = cast(ParameterNode)node)
         {
             // Parameter - just return its data
-            result = param.data;
+            forwardCache[node] = param.data;
+            return param.data;
         }
-        else
+
+        // Evaluate inputs first
+        TensorView[] inputValues = new TensorView[node.inputs.length];
+        foreach (i, input; node.inputs)
         {
-            // Evaluate inputs first
-            TensorView[] inputValues = new TensorView[node.inputs.length];
-            foreach (i, input; node.inputs)
-            {
-                inputValues[i] = evaluateForward(input);
-            }
-            
-            // Allocate output buffer with correct shape
-            auto outputDims = node.outputShape(inputValues);
-            
-            // Calculate strides
-            size_t[] outputStrides = new size_t[outputDims.length];
-            if (outputDims.length > 0)
-            {
-                outputStrides[$ - 1] = 1;
-                foreach_reverse (i; 0 .. outputDims.length - 1)
-                    outputStrides[i] = outputStrides[i + 1] * outputDims[i + 1];
-            }
-            
-            // Calculate total size
-            size_t totalSize = 1;
-            foreach (dim; outputDims)
-                totalSize *= dim;
-            
-            auto outputBuffer = backend.allocate(totalSize * inputValues[0].elementSize);
-            allocatedBuffers ~= outputBuffer;
-            result = TensorView(
-                outputBuffer,
-                outputDims.idup,
-                outputStrides.idup,
-                0,
-                inputValues[0].elementSize
-            );
-            
-            // Execute operation
-            node.forward(backend, result, inputValues);
-            
-            // Save data for backward if needed
-            if (node.needsSavedInputs())
-            {
-                savedInputsCache[node] = inputValues;
-            }
-            if (node.needsSavedOutput())
-            {
-                savedOutputCache[node] = result;
-            }
+            inputValues[i] = evaluateForward(input);
+        }
+
+        // Allocate output buffer with correct shape
+        auto outputDims = node.outputShape(inputValues);
+
+        // Calculate strides
+        size_t[] outputStrides = new size_t[outputDims.length];
+        if (outputDims.length > 0)
+        {
+            outputStrides[$ - 1] = 1;
+            foreach_reverse (i; 0 .. outputDims.length - 1)
+                outputStrides[i] = outputStrides[i + 1] * outputDims[i + 1];
+        }
+
+        // Calculate total size
+        size_t totalSize = 1;
+        foreach (dim; outputDims)
+            totalSize *= dim;
+
+        auto outputBuffer = backend.allocate(totalSize * inputValues[0].elementSize);
+        allocatedBuffers ~= outputBuffer;
+        auto result = TensorView(
+            outputBuffer,
+            outputDims.idup,
+            outputStrides.idup,
+            0,
+            inputValues[0].elementSize
+        );
+
+        // Execute operation
+        node.forward(backend, result, inputValues);
+
+        // Save data for backward if needed
+        if (node.needsSavedInputs())
+        {
+            savedInputsCache[node] = inputValues;
+        }
+        if (node.needsSavedOutput())
+        {
+            savedOutputCache[node] = result;
         }
         
         forwardCache[node] = result;

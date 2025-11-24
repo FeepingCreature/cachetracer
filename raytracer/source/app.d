@@ -121,6 +121,8 @@ float[] raymarchMLPBatched(SceneMLP mlp, Vec3[] rayOrigins, Vec3[] rayDirs, int 
     float[] distances = new float[numRays];
     float[] currentT = new float[numRays];
     bool[] active = new bool[numRays];
+    float[] positions = new float[](numRays * 4);
+    int[] activeIndices = new int[](numRays);
     
     // Initialize all rays
     foreach (i; 0 .. numRays) {
@@ -132,27 +134,26 @@ float[] raymarchMLPBatched(SceneMLP mlp, Vec3[] rayOrigins, Vec3[] rayDirs, int 
     // Raymarch iterations
     foreach (iter; 0 .. 100) {
         // Build batch of current positions for active rays
-        float[] positions;
-        int[] activeIndices;
-        
+        int j = 0;
         foreach (i; 0 .. numRays) {
             if (active[i]) {
                 Vec3 pos = rayOrigins[i] + rayDirs[i] * currentT[i];
-                positions ~= pos.x;
-                positions ~= pos.y;
-                positions ~= pos.z;
-                activeIndices ~= i;
+                positions[j * 3 + 0] = pos.x;
+                positions[j * 3 + 1] = pos.y;
+                positions[j * 3 + 2] = pos.z;
+                activeIndices[j] = i;
+                j++;
             }
         }
         
-        if (activeIndices.length == 0) break;  // All rays done
+        if (j == 0) break;  // All rays done
         
         // Evaluate SDF for all active positions in one batch
-        auto results = mlp.predictBatch(positions, activeIndices.length);
+        auto results = mlp.predictBatch(positions[0 .. j * 3], j);
         
         // Update ray positions based on SDF values
-        foreach (j, idx; activeIndices) {
-            float sdf = results[j * 4 + 0];  // First component is SDF
+        foreach (k, idx; activeIndices) {
+            float sdf = results[k * 4 + 0];  // First component is SDF
             
             if (sdf < 0.001f) {
                 // Hit!

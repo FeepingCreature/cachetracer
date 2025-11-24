@@ -103,6 +103,7 @@ class SceneMLP {
         
         optimizer.step([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
         optimizer.zeroGrad([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node]);
+        eval.cleanup();
     }
     
     // Batch prediction - main interface
@@ -118,6 +119,7 @@ class SceneMLP {
         
         // Download from the materialized buffer (batch x 4 floats)
         auto bytes = backend.download(resultView.buffer, batchSize * 4 * float.sizeof);
+        eval.cleanup();
         return cast(float[])bytes;
     }
 }
