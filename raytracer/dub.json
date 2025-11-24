@@ -12,5 +12,8 @@
     
     "dependencies": {
         "cachetracer:mvpgrad": "*"
-    }
+    },
+    
+    "libs": ["glfw", "GL"],
+    "sourceFiles": ["source/glfw.c", "source/gl.c"]
 }
