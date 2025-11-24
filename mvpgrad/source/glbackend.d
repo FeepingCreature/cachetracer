@@ -19,7 +19,11 @@ class GLBackend : Backend
 {
     private GLContext context;
     private GLuint[size_t] bufferMap;  // BufferID.id -> GL buffer handle
+    private size_t[size_t] bufferSizes;  // BufferID.id -> buffer size in bytes
     private size_t nextID = 1;
+    
+    // Buffer cache: size -> list of free BufferIDs
+    private BufferID[][size_t] freeList;
     
     // Shader cache: cache key -> compiled shader
     private ComputeShader[string] shaderCache;
@@ -40,7 +44,20 @@ class GLBackend : Backend
     ~this()
     {
         import core.memory : GC;
-        if (!GC.inFinalizer) context.__dtor();
+        if (!GC.inFinalizer) {
+            clearCache();
+            
+            // Free any remaining buffers not in freelist
+            import gl;
+            foreach (id, glBuffer; bufferMap)
+            {
+                glDeleteBuffers(1, &glBuffer);
+            }
+            bufferMap.clear();
+            bufferSizes.clear();
+            
+            context.__dtor();
+        }
     }
     
     /**
@@ -60,6 +77,16 @@ class GLBackend : Backend
     {
         import gl;
 
+        // Check freelist first for a cached buffer of exact size
+        if (bytes in freeList && freeList[bytes].length > 0)
+        {
+            // Reuse a cached buffer
+            auto id = freeList[bytes][$-1];
+            freeList[bytes].length -= 1;
+            return id;
+        }
+
+        // No cached buffer available, allocate new
         auto id = BufferID(nextID++);
         
         GLuint buffer;
@@ -70,20 +97,45 @@ class GLBackend : Backend
         context.checkError();
         
         bufferMap[id.id] = buffer;
+        bufferSizes[id.id] = bytes;
         return id;
     }
     
     void free(BufferID buffer)
     {
-        import gl;
-        
         if (buffer.id in bufferMap)
         {
-            GLuint glBuffer = bufferMap[buffer.id];
-            glDeleteBuffers(1, &glBuffer);
-            bufferMap.remove(buffer.id);
-            context.checkError();
+            // Add to freelist instead of deleting GL buffer
+            size_t size = bufferSizes[buffer.id];
+            freeList[size] ~= buffer;
+            // Note: GL buffer remains allocated in bufferMap for reuse
         }
+    }
+    
+    /**
+     * Actually free all cached buffers.
+     * Useful for cleanup and testing.
+     */
+    void clearCache()
+    {
+        import gl;
+        
+        // Free all buffers in freelist
+        foreach (size, bufferList; freeList)
+        {
+            foreach (buffer; bufferList)
+            {
+                if (buffer.id in bufferMap)
+                {
+                    GLuint glBuffer = bufferMap[buffer.id];
+                    glDeleteBuffers(1, &glBuffer);
+                    bufferMap.remove(buffer.id);
+                    bufferSizes.remove(buffer.id);
+                    context.checkError();
+                }
+            }
+        }
+        freeList.clear();
     }
     
     void upload(BufferID buffer, const ubyte[] data)
