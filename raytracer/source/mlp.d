@@ -17,18 +17,24 @@ import camera;
 /**
  * MLP that learns to predict [r, g, b] from [x, y, z]
  * CPU handles raymarching - MLP only learns material/radiance
+ * Uses positional encoding (Fourier features) for high-frequency details
  */
 class SceneMLP {
     Backend backend;
     TypedBuilder builder;
     
-    // Network: 3 -> 64 -> 64 -> 3
-    enum v3 = value(3);    // input: xyz, output: rgb
-    enum v64 = value(64);  // hidden
+    // Positional encoding: L frequency levels, 2 features (sin/cos) per level per dimension
+    enum L = 6;  // Frequency levels: 2^0, 2^1, ..., 2^5
+    enum posEncSize = 3 * 2 * L;  // 3 input dims * 2 (sin/cos) * L levels = 36
+    
+    // Network: 36 (pos enc) -> 64 -> 64 -> 3 (rgb)
+    enum v36 = value(posEncSize);  // positional encoding features
+    enum v3 = value(3);            // output: rgb
+    enum v64 = value(64);          // hidden
     enum vBatch = value("batch");
     
     // Parameters
-    typeof(builder.parameter!(float, v3, v64)([3, 64], true)) w1;
+    typeof(builder.parameter!(float, v36, v64)([posEncSize, 64], true)) w1;
     typeof(builder.parameter!(float, v64)([64], true)) b1;
     typeof(builder.parameter!(float, v64, v64)([64, 64], true)) w2;
     typeof(builder.parameter!(float, v64)([64], true)) b2;
@@ -42,7 +48,7 @@ class SceneMLP {
         this.builder = TypedBuilder(backend);
         
         // Initialize parameters
-        w1 = builder.parameter!(float, v3, v64)([3, 64], true);
+        w1 = builder.parameter!(float, v36, v64)([posEncSize, 64], true);
         b1 = builder.parameter!(float, v64)([64], true);
         w2 = builder.parameter!(float, v64, v64)([64, 64], true);
         b2 = builder.parameter!(float, v64)([64], true);
@@ -62,7 +68,7 @@ class SceneMLP {
             return generate!(() => uniform(-0.1f, 0.1f)).take(n).array;
         }
         
-        builder.upload(w1, genWeights(3 * 64));
+        builder.upload(w1, genWeights(posEncSize * 64));
         builder.upload(b1, genWeights(64));
         builder.upload(w2, genWeights(64 * 64));
         builder.upload(b2, genWeights(64));
@@ -70,8 +76,40 @@ class SceneMLP {
         builder.upload(b3, genWeights(3));
     }
     
+    /**
+     * Apply positional encoding to raw XYZ coordinates
+     * Input: (batch, 3) raw positions
+     * Output: (batch, 36) encoded features
+     */
+    float[] applyPositionalEncoding(float[] positions, size_t batchSize) {
+        import std.math : PI, sin, cos;
+        
+        float[] encoded = new float[batchSize * posEncSize];
+        
+        foreach (i; 0 .. batchSize) {
+            float x = positions[i * 3 + 0];
+            float y = positions[i * 3 + 1];
+            float z = positions[i * 3 + 2];
+            
+            size_t outIdx = 0;
+            
+            // For each input dimension
+            foreach (dim, coord; [x, y, z]) {
+                // For each frequency level
+                foreach (level; 0 .. L) {
+                    float freq = (1 << level) * PI;  // 2^level * π
+                    encoded[i * posEncSize + outIdx++] = sin(freq * coord);
+                    encoded[i * posEncSize + outIdx++] = cos(freq * coord);
+                }
+            }
+        }
+        
+        return encoded;
+    }
+    
     // Forward pass
     auto forward(Input)(Input positions, size_t batchSize) {
+        // positions is already positionally encoded (batch, 36)
         auto h1 = builder.matmul(positions, w1);
         auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(b1, batchSize);
         auto h1b = builder.add(h1, b1_broadcast);
@@ -92,8 +130,11 @@ class SceneMLP {
     
     // Train on samples: positions (N, 3) -> targets (N, 3)
     void train(float[] positions, float[] targets, size_t batchSize) {
-        auto posParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
-        builder.upload(posParam, positions);
+        // Apply positional encoding first
+        auto encoded = applyPositionalEncoding(positions, batchSize);
+        
+        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
+        builder.upload(posParam, encoded);
         
         auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(targetParam, targets);
@@ -123,8 +164,11 @@ class SceneMLP {
     // Input: flat array [x1,y1,z1, x2,y2,z2, ...]
     // Output: flat array [r1,g1,b1, r2,g2,b2, ...]
     float[] predictBatch(float[] positions, size_t batchSize) {
-        auto posParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
-        builder.upload(posParam, positions);
+        // Apply positional encoding first
+        auto encoded = applyPositionalEncoding(positions, batchSize);
+        
+        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
+        builder.upload(posParam, encoded);
         
         auto pred = forward(posParam, batchSize);
         auto eval = new Evaluator(backend, pred.node);
