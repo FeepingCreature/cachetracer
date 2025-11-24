@@ -136,10 +136,11 @@ class GLBackend : Backend
     
     void copy(TensorView dst, TensorView src)
     {
-        // For now, use CPU path (download + upload)
-        // TODO: Implement with compute shader for non-contiguous copies
-        auto data = download(src.buffer, src.totalSize() * src.elementSize);
-        upload(dst.buffer, data);
+        assert(dst.totalSize() == src.totalSize(), "Copy size mismatch");
+        assert(dst.elementSize == src.elementSize, "Copy element size mismatch");
+        
+        // Use element-wise shader to handle offsets and strides correctly
+        dispatchElementwise("in_a.data[in_a_idx]", dst, [src]);
     }
     
     /**
