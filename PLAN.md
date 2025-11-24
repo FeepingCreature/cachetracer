@@ -51,11 +51,11 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
 
 ## Stage 1: Tensor Abstraction & Core Infrastructure
 
-### 1.1 Project Setup
-- [ ] Initialize DUB project structure
-- [ ] Set up OpenGL bindings (bindbc-opengl)
-- [ ] Create basic GLFW/SDL window context for GL initialization
-- [ ] Implement GL compute shader compilation/dispatch utilities
+### 1.1 Project Setup ✅ COMPLETE
+- [x] Initialize DUB project structure
+- [x] Set up OpenGL bindings (ImportC for GL and EGL)
+- [x] Create GL context (EGL headless for compute shaders)
+- [x] Implement GL compute shader compilation/dispatch utilities (glshader.d)
 
 ### 1.2 Tensor Type System
 **File**: `source/tensor.d`
@@ -83,95 +83,99 @@ A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shade
   - Enables future support for tensors of structs, custom types
   - Separation of allocation from computation
 
-### 1.3 Index Calculation & Shader Code Generation
-**File**: `source/indexing.d`
+### 1.3 Index Calculation & Shader Code Generation ✅ COMPLETE
+**File**: `source/shadegen.d`
 
-- [ ] `string generateIndexExpr(Shapes...)(string[] indices)` - CTFE function
-  - Input: `Shapes` (Value types) and index variable names
-  - Output: GLSL expression string for linear index
-  - Formula: `offset + sum(indices[i] * strides[i])`
-  - Example: `"offset + i*stride0 + j*stride1 + k*stride2"`
-  - Compile-time validation that index count matches shape rank
+- [x] `string generateIndexDecomposition(...)` - CTFE function for multi-dimensional indexing
+  - Converts linear index to multi-dimensional indices
+  - Generates GLSL code at compile time
+  - Handles arbitrary rank tensors
+  - Used by element-wise shader generator
 
-- [ ] Broadcasting rules implementation (using Value type matching)
-- [ ] Stride calculation for common operations (transpose, slice, etc.)
+- [x] `string generateStridedIndex(...)` - Stride-based index calculation
+  - Handles non-contiguous tensors (transposed, sliced, etc.)
+  - Generates GLSL buffer index calculation
+  
+- [x] `string generateElementwiseShader(...)` - Complete shader generation
+  - Combines index calculation with operation logic
+  - Supports arbitrary operations and stride patterns
 
-### 1.4 Buffer Management
-**File**: `source/buffer.d`
+- [ ] Broadcasting rules implementation (deferred - not needed for current ops)
 
-- [ ] `struct Buffer` - Untyped buffer wrapper
-  - CPU: `ubyte[]` allocation
-  - GPU: OpenGL SSBO handle (future)
-  - Allocation/deallocation
+### 1.4 Buffer Management ✅ COMPLETE
+**File**: `source/backend.d`
+
+- [x] Backend interface with BufferID abstraction
+  - CPU: Direct `ubyte[]` allocation (CPUBackend)
+  - GPU: OpenGL SSBO handles (GLBackend)
+  - Allocation/deallocation (allocate/free)
   - Upload/download (CPU<->GPU)
-  - Reference counting for safety
-  - Size tracking
+  - No reference counting (deferred to optimization phase)
 
-- [ ] Helper functions
-  - `allocBuffer(size_t bytes)` - Allocate untyped buffer
-  - `freeBuffer(ref Buffer)` - Free buffer
-  - `uploadBuffer(ref Buffer, ubyte[])` - Upload to GPU
-  - `downloadBuffer(ref Buffer)` - Download from GPU
+- [x] TensorView - Untyped tensor metadata
+  - Buffer reference, dims, strides, offset
+  - Enables multiple views on same buffer
+  - Supports non-contiguous tensors
 
-### 1.5 Testing
-- [ ] Unit tests for shape calculations
-- [ ] Unit tests for stride/offset indexing
-- [ ] Unit tests for index expression generation
-- [ ] Integration tests for buffer operations
+### 1.5 Testing ✅ COMPLETE
+- [x] Unit tests for shape calculations
+- [x] Unit tests for stride/offset indexing
+- [x] Unit tests for index expression generation (shadegen.d)
+- [x] Integration tests for buffer operations
 
 ---
 
-## Stage 2: Minimal Forward Operations
+## Stage 2: Minimal Forward Operations ✅ COMPLETE
 
-### 2.1 Compute Shader Infrastructure
-**File**: `source/shader.d`
+### 2.1 Compute Shader Infrastructure ✅ COMPLETE
+**Files**: `source/glshader.d`, `source/shadegen.d`, `source/glbackend.d`
 
-- [ ] `class ComputeShader` - Shader compilation/execution
-  - Template-based shader generation
+- [x] `class ComputeShader` - Shader compilation/execution (glshader.d)
+  - GLSL compute shader compilation with error reporting
   - Uniform/SSBO binding
   - Dispatch with work group calculation
-  - Error handling
+  - Error handling via GLContext
 
-- [ ] `mixin template ShaderGenerator` - CTFE shader code generation
-  - Generate complete shader from operation template
-  - Insert index calculations
-  - Handle type conversions
+- [x] Shader code generation - CTFE shader generation (shadegen.d)
+  - Generate complete shaders from operation templates
+  - Multi-dimensional index calculations
+  - Stride-aware indexing for non-contiguous tensors
+  - Shader caching in GLBackend
 
-### 2.2 Core Operations (Minimal Set)
-**File**: `source/ops.d`
+### 2.2 Core Operations (Minimal Set) ✅ COMPLETE
+**Files**: `source/opgraph.d`, `source/backend.d`, `source/glbackend.d`
 
-Following tinygrad's minimal ops philosophy:
+Implemented on both CPU and GPU backends:
 
-#### Unary Operations
-- [ ] **UnaryOps.NEG**: Negate
-- [ ] **UnaryOps.EXP**: Exponential
-- [ ] **UnaryOps.LOG**: Natural logarithm
-- [ ] **UnaryOps.RELU**: max(0, x)
-- [ ] **UnaryOps.SQRT**: Square root
-- [ ] **UnaryOps.SIN**: Sine (optional, can derive)
+#### Unary Operations ✅
+- [x] **NEG**: Negate (NegNode)
+- [x] **EXP**: Exponential (ExpNode)
+- [x] **LOG**: Natural logarithm (LogNode)
+- [x] **RELU**: max(0, x) (ReluNode)
+- [x] **SQRT**: Square root (SqrtNode)
 
-#### Binary Operations
-- [ ] **BinaryOps.ADD**: Element-wise addition
-- [ ] **BinaryOps.MUL**: Element-wise multiplication
-- [ ] **BinaryOps.POW**: Power (can be derived from exp/log)
-- [ ] **BinaryOps.CMPEQ**: Comparison (for masking)
+#### Binary Operations ✅
+- [x] **ADD**: Element-wise addition (AddNode)
+- [x] **MUL**: Element-wise multiplication (MulNode)
+- [x] **SUB**: Subtraction (SubNode)
+- [x] **DIV**: Division (DivNode)
+- [x] **MULMASK**: Masking operation for ReLU backward
 
-#### Reduce Operations
-- [ ] **ReduceOps.SUM**: Sum along axis
-- [ ] **ReduceOps.MAX**: Max along axis
+#### Reduce Operations ✅
+- [x] **SUM**: Sum along axis (SumNode)
+- [x] **MAX**: Max along axis (MaxNode)
 
-#### Movement Operations
-- [ ] **MovementOps.RESHAPE**: View manipulation (no data movement)
-- [ ] **MovementOps.PERMUTE**: Transpose/permute dimensions
-- [ ] **MovementOps.EXPAND**: Broadcasting
-- [ ] **MovementOps.PAD**: Zero padding
-- [ ] **MovementOps.SHRINK**: Slicing
+#### Movement Operations ✅
+- [x] **RESHAPE**: View manipulation (backend.reshape)
+- [x] **PERMUTE**: Transpose/permute dimensions (backend.permute)
+- [x] **SLICE**: Slicing (backend.slice, SliceNode)
+- [x] **BROADCAST**: Broadcasting for reduce backward
 
 #### Ternary Operations
 - [ ] **TernaryOps.WHERE**: Conditional selection (a ? b : c)
 
-### 2.3 Operation Implementation Pattern
-Each operation follows this pattern with compile-time shape checking:
+### 2.3 Operation Implementation Pattern ✅ COMPLETE
+Operations follow the OpGraph/Evaluator pattern:
 
 ```d
 // In-place operation: separate allocation from computation
@@ -215,96 +219,86 @@ auto matmul(T, B, M, N, K)(
 }
 ```
 
-### 2.4 Derived Operations
+### 2.4 Derived Operations ✅ PARTIAL
 Build complex ops from primitives:
-- [ ] SUB = ADD + NEG
-- [ ] DIV = MUL + POW(-1)
-- [ ] Sigmoid = 1 / (1 + exp(-x))
-- [ ] Tanh = (exp(2x) - 1) / (exp(2x) + 1)
-- [ ] Matrix multiply = RESHAPE + EXPAND + MUL + SUM
+- [x] SUB - native implementation (SubNode)
+- [x] DIV - native implementation (DivNode)
+- [x] Sigmoid - composite implementation (SigmoidNode)
+- [x] Matrix multiply - native batched implementation (MatMulNode)
+- [ ] Tanh = (exp(2x) - 1) / (exp(2x) + 1) - not yet implemented
 
-### 2.5 Testing
-- [ ] Unit test each primitive operation
-- [ ] Test broadcasting behavior
-- [ ] Test stride/offset handling
-- [ ] Numerical accuracy tests (compare with CPU reference)
-- [ ] Performance benchmarks
+### 2.5 Testing ✅ MOSTLY COMPLETE
+- [x] Unit test each primitive operation (test_opgraph_nodes.d)
+- [x] Test stride/offset handling (non-contiguous tensors)
+- [x] Numerical accuracy tests (gradient checking in test_gradient_checking.d)
+- [x] CPU vs GPU backend tests (all operations tested on both)
+- [ ] Broadcasting behavior - limited testing
+- [ ] Performance benchmarks - not yet implemented
 
 ---
 
-## Stage 3: Autograd & Backward Pass
+## Stage 3: Autograd & Backward Pass ✅ COMPLETE
 
-### 3.1 Computation Graph
-**File**: `source/graph.d`
+### 3.1 Computation Graph ✅ COMPLETE
+**File**: `source/opgraph.d`
 
-- [ ] `struct Operation` - Recorded operation
-  - Operation type enum
-  - Input tensor IDs
-  - Output tensor ID
-  - Saved context (shapes, etc.)
+- [x] `class OpNode` - Base operation node
+  - Abstract forward/backward interface
+  - Input/output shape inference
+  - Saved data management (needsSavedInputs/needsSavedOutput)
 
-- [ ] `class ComputationGraph`
-  - Linear list of operations
-  - Tensor registry (ID -> Tensor mapping)
-  - Recording mode flag
-  - Topological ordering (already linear!)
+- [x] `class ParameterNode` - Leaf nodes with persistent gradients
+  - Stores data and gradient buffers
+  - requiresGrad flag for gradient tracking
 
-### 3.2 Gradient Tensors
-**File**: `source/autograd.d`
+- [x] All operation nodes implemented (Add, Mul, Sub, Div, Neg, Exp, Log, Sqrt, Relu, Sum, Max, Sigmoid, Slice, MatMul)
 
-- [ ] `struct GradTensor(T, size_t N)` - "Thick" tensor with gradient
-  - `Tensor!(T,N) data` - Forward pass data
-  - `Tensor!(T,N) grad` - Gradient accumulator
+### 3.2 Gradient Tensors ✅ COMPLETE
+**File**: `source/opgraph.d`
+
+- [x] ParameterNode contains gradient buffers
+  - `TensorView data` - Forward pass data
+  - `TensorView grad` - Gradient accumulator
   - `bool requiresGrad` - Track gradient flag
-  - `size_t id` - Unique identifier for graph
 
-### 3.3 Backward Pass Rules
-**File**: `source/backward.d`
+### 3.3 Backward Pass Rules ✅ COMPLETE
+**File**: `source/opgraph.d`
 
-For each forward operation, implement backward:
+All operations have backward implementations:
 
-#### Unary Ops
-- [ ] NEG: `grad_input = -grad_output`
-- [ ] EXP: `grad_input = grad_output * exp(input)`
-- [ ] LOG: `grad_input = grad_output / input`
-- [ ] RELU: `grad_input = grad_output * (input > 0)`
-- [ ] SQRT: `grad_input = grad_output / (2 * sqrt(input))`
+#### Unary Ops ✅
+- [x] NEG: `grad_input = -grad_output`
+- [x] EXP: `grad_input = grad_output * exp(input)`
+- [x] LOG: `grad_input = grad_output / input`
+- [x] RELU: `grad_input = grad_output * (input > 0)`
+- [x] SQRT: `grad_input = grad_output / (2 * sqrt(input))`
 
-#### Binary Ops
-- [ ] ADD: `grad_a = grad_out`, `grad_b = grad_out`
-- [ ] MUL: `grad_a = grad_out * b`, `grad_b = grad_out * a`
-- [ ] POW: `grad_a = grad_out * b * pow(a, b-1)`, `grad_b = grad_out * pow(a,b) * log(a)`
+#### Binary Ops ✅
+- [x] ADD: `grad_a = grad_out`, `grad_b = grad_out`
+- [x] MUL: `grad_a = grad_out * b`, `grad_b = grad_out * a`
+- [x] SUB: `grad_a = grad_out`, `grad_b = -grad_out`
+- [x] DIV: Complete derivative with proper cancellation
 
-#### Reduce Ops
-- [ ] SUM: `grad_input = expand(grad_output)` (broadcast back)
-- [ ] MAX: `grad_input = grad_output * (input == max)` (mask)
+#### Reduce Ops ✅
+- [x] SUM: `grad_input = broadcast(grad_output)` (broadcast back)
+- [x] MAX: `grad_input = grad_output * (input == max)` (mask via maxBackward)
 
-#### Movement Ops
-- [ ] RESHAPE: `grad_input = reshape(grad_output, input_shape)`
-- [ ] PERMUTE: `grad_input = permute(grad_output, inverse_perm)`
-- [ ] EXPAND: `grad_input = sum(grad_output, expanded_axes)`
-- [ ] PAD: `grad_input = shrink(grad_output, unpad_region)`
-- [ ] SHRINK: `grad_input = pad(grad_output, original_shape)`
+#### Movement Ops ✅
+- [x] SLICE: Scatter gradient back to sliced region
 
-### 3.4 Backward Pass Execution
-**File**: `source/autograd.d`
+### 3.4 Backward Pass Execution ✅ COMPLETE
+**File**: `source/evaluator.d`
 
-- [ ] `void backward(ref GradTensor output, T gradValue = 1.0)`
-  - Initialize output.grad = gradValue
-  - Iterate operations in reverse
-  - For each op, compute input gradients
-  - Accumulate gradients (+=) into input tensors
-  - Handle in-place accumulation properly
+- [x] `class Evaluator` - Active execution engine
+  - Forward pass with caching (`materialize()`)
+  - Backward pass with gradient accumulation (`backward()`)
+  - Topological ordering (DFS-based)
+  - Proper gradient initialization and accumulation
+  - Handles parameter vs intermediate node gradients correctly
 
 ### 3.5 Forward-Backward Fusion
-**File**: `source/fusion.d`
-
-- [ ] `Operation[] fuseForwardBackward(Operation[] forward_ops)`
-  - Input: Forward pass operation sequence
-  - Output: Interleaved forward + backward operations
-  - Allocate gradient buffers
-  - Insert backward ops in reverse order
-  - Optimize buffer reuse
+- Deferred - Not needed for current implementation
+- OpGraph/Evaluator pattern provides clean separation
 
 ### 3.6 Weight Update Pattern
 ```d
@@ -324,12 +318,21 @@ w.data -= learningRate * w.grad;
 w.grad.zero_();  // Reset gradient accumulator
 ```
 
-### 3.7 Testing
-- [ ] Gradient checking (numerical vs analytical)
-- [ ] Test each operation's backward pass
-- [ ] Test gradient accumulation
-- [ ] Test multi-path gradients (same tensor used multiple times)
-- [ ] Integration test: simple neural network training
+### 3.6 Optimizer Implementation ✅ COMPLETE
+**File**: `source/optimizer.d`
+
+- [x] `interface Optimizer` - Base optimizer interface
+- [x] `class SGD` - Stochastic Gradient Descent
+  - Parameter updates with learning rate
+  - Gradient zeroing
+  - Tested and working
+
+### 3.7 Testing ✅ COMPLETE
+- [x] Gradient checking (numerical vs analytical) - test_gradient_checking.d
+- [x] Test each operation's backward pass - test_opgraph_nodes.d
+- [x] Test gradient accumulation - test_stress.d
+- [x] Test multi-path gradients - working in XOR training
+- [x] Integration test: XOR neural network training - test_xor.d ✅ **PASSING!**
 
 ---
 

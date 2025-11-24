@@ -69,12 +69,14 @@
 
 ```
 ✅ Stage 0: Symbolic Type System - COMPLETE
+✅ Stage 1.1: OpenGL Setup - COMPLETE (EGL, GLContext, ComputeShader)
 ✅ Stage 1.2: Tensor Types - COMPLETE  
+✅ Stage 1.3: Shader Code Generation - COMPLETE (shadegen.d)
 ✅ Stage 1.4: Backend & TypedBuilder - COMPLETE
-⏳ Stage 1.1: OpenGL Setup - NOT STARTED
-⏳ Stage 1.3: Shader Code Generation - NOT STARTED
-⏳ Stage 2: Forward Operations (GPU) - NOT STARTED
-⏳ Stage 3: Autograd - NOT STARTED
+✅ Stage 2: Forward Operations - COMPLETE (CPU + GPU backends)
+✅ Stage 3: Autograd (OpGraph + Evaluator) - COMPLETE
+✅ Stage 3.6: Optimizer - COMPLETE (SGD)
+✅ Stage 3.7: Integration Testing - COMPLETE (XOR training works!)
 ⏳ Stage 4: Neural Network Layers - NOT STARTED
 ```
 
@@ -482,21 +484,27 @@ The new architecture is **proven to work**:
 
 ### Next Steps
 
-**Immediate (Validation):**
-1. Add numerical gradient checking utility
-2. Test all operations with gradient checking
-3. Verify gradients are mathematically correct
+**Immediate (Completed!):**
+1. ✅ Add numerical gradient checking utility - DONE (test_gradient_checking.d)
+2. ✅ Test all operations with gradient checking - DONE
+3. ✅ Verify gradients are mathematically correct - DONE
 
-**Then (More Examples):**
-4. Train on more complex problems (MNIST digits?)
-5. Add more optimizers (Adam, RMSprop)
-6. Add more layers (Conv2D, BatchNorm, Dropout)
+**GPU Backend (Completed!):**
+4. ✅ Add OpenGL dependencies - DONE (ImportC)
+5. ✅ Implement GLBackend - DONE (glbackend.d)
+6. ✅ Shader code generation - DONE (shadegen.d)
+7. ✅ Verify GPU results match CPU - DONE (all tests run on both backends)
 
-**Future (GPU Acceleration):**
-7. Add OpenGL dependencies
-8. Implement GLBackend
-9. Shader code generation
-10. Verify GPU results match CPU
+**Current Focus:**
+8. Verify all gradient checking tests pass on GL backend
+9. Performance benchmarking (CPU vs GPU)
+10. Optimize shader caching and dispatch
+
+**Future (Stage 4 - Neural Network Layers):**
+11. Train on more complex problems (MNIST digits?)
+12. Add more optimizers (Adam, RMSprop)
+13. Add more layers (Conv2D, BatchNorm, Dropout)
+14. Model serialization
 
 ### Celebration! 🎉
 
