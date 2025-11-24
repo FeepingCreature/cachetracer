@@ -152,7 +152,7 @@ float[] raymarchMLPBatched(SceneMLP mlp, Vec3[] rayOrigins, Vec3[] rayDirs, int 
         auto results = mlp.predictBatch(positions[0 .. j * 3], j);
         
         // Update ray positions based on SDF values
-        foreach (k, idx; activeIndices) {
+        foreach (k, idx; activeIndices[0 .. j]) {
             float sdf = results[k * 4 + 0];  // First component is SDF
             
             if (sdf < 0.001f) {
