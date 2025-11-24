@@ -81,7 +81,7 @@ class Camera {
     }
 }
 
-extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) nothrow {
+extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
     auto state = cast(WindowState*)glfwGetWindowUserPointer(window);
     if (state is null) return;
     
@@ -99,7 +99,7 @@ extern(C) void mouseCallback(GLFWwindow* window, double xpos, double ypos) nothr
     state.camera.processMouse(xoffset, yoffset);
 }
 
-extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) nothrow {
+extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
         glfwSetWindowShouldClose(window, GL_TRUE);
     }
@@ -265,10 +265,10 @@ void main()
     // Capture mouse
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
     
-    writeln("OpenGL Version: ", glGetString(GL_VERSION).fromStringz);
+    writeln("OpenGL Version: ", (cast(const(char)*)glGetString(GL_VERSION)).fromStringz);
     
     // Simple shaders that just blit a texture
-    enum vertexShaderSource = q{
+    const vertexShaderSource = q{
         #version 330 core
         layout (location = 0) in vec2 aPos;
         layout (location = 1) in vec2 aTexCoord;
@@ -279,7 +279,7 @@ void main()
         }
     }.toStringz;
     
-    enum fragmentShaderSource = q{
+    const fragmentShaderSource = q{
         #version 330 core
         in vec2 TexCoord;
         out vec4 FragColor;
