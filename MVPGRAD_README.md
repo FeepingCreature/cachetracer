@@ -1,0 +1,291 @@
+# MVPGrad - GPU Tensor Library with Autograd
+
+Minimal autograd framework using OpenGL compute shaders. CPU and GPU backends with compile-time shape checking.
+
+## Quick Start
+
+```d
+import backend;
+import builder;
+import symbolic;
+import evaluator;
+import optimizer;
+
+// Create backend (CPU or GL)
+auto backend = new CPUBackend();  // or new GLBackend()
+auto builder = TypedBuilder(backend);
+
+// Define symbolic shapes
+enum v4 = value(4);   // constant 4
+enum v2 = value(2);   // constant 2
+
+// Create parameters (trainable)
+auto w = builder.parameter!(float, v2, v4)([2, 4], requiresGrad: true);
+builder.upload(w, [0.5f, -0.3f, 0.2f, 0.4f, -0.1f, 0.6f, -0.4f, 0.3f]);
+
+// Create input (non-trainable)
+auto x = builder.parameter!(float, v4, v2)([4, 2], requiresGrad: false);
+builder.upload(x, [0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f]);
+
+// Build computation graph
+auto h = builder.matmul(x, w);       // (4,2) @ (2,4) -> (4,4)
+auto a = builder.relu(h);            // activation
+auto loss = builder.mul(a, a);       // simple loss
+
+// Execute forward pass
+auto eval = new Evaluator(backend, loss.node);
+eval.materialize();
+
+// Execute backward pass
+eval.backward();
+
+// Access gradients
+auto gradW = builder.download(w.node.grad);  // d(loss)/d(w)
+
+// Update weights (or use optimizer)
+auto sgd = new SGD(backend, learningRate: 0.1f);
+sgd.step([w.node]);
+sgd.zeroGrad([w.node]);
+```
+
+## Core Concepts
+
+### Backends
+- `CPUBackend` - Reference implementation
+- `GLBackend` - GPU acceleration via OpenGL compute shaders
+
+### Symbolic Shapes
+```d
+enum v10 = value(10);              // constant
+enum vBatch = value("batch");      // variable
+enum v4n = value(4, "n");          // 4*n product
+
+auto a = builder.parameter!(float, v10)([10]);
+auto b = builder.parameter!(float, vBatch)([32]);  // batch=32 at runtime
+```
+
+### TypedBuilder
+Compile-time shape-checked tensor operations.
+
+```d
+auto builder = TypedBuilder(backend);
+
+// Create parameter: shape [M, N], requires gradients
+auto param = builder.parameter!(float, vM, vN)([M, N], requiresGrad: true);
+
+// Upload data
+builder.upload(param, myFloatArray);
+
+// Download data or gradients
+auto data = builder.download(param);
+auto gradData = builder.download(param.node.grad);
+```
+
+## Operations
+
+### Unary Operations
+
+```d
+auto y = builder.neg(x);        // -x
+auto y = builder.exp(x);        // e^x
+auto y = builder.log(x);        // ln(x)
+auto y = builder.relu(x);       // max(0, x)
+auto y = builder.sqrt(x);       // √x
+auto y = builder.sigmoid(x);    // 1/(1 + e^(-x))
+```
+
+### Binary Operations
+
+```d
+auto z = builder.add(x, y);     // x + y
+auto z = builder.mul(x, y);     // x * y (element-wise)
+auto z = builder.sub(x, y);     // x - y
+auto z = builder.div(x, y);     // x / y
+```
+
+All binary ops require matching shapes (checked at compile time).
+
+### Matrix Operations
+
+```d
+// 2D matmul
+enum v2 = value(2), v3 = value(3), v4 = value(4);
+auto a = builder.parameter!(float, v2, v3)([2, 3]);  // (2,3)
+auto b = builder.parameter!(float, v3, v4)([3, 4]);  // (3,4)
+auto c = builder.matmul(a, b);  // (2,4) - inner dims must match!
+
+// Batched matmul (N-D tensors, last 2 dims are matrices)
+enum vBatch = value("batch");
+auto a = builder.parameter!(float, vBatch, v2, v3)([8, 2, 3]);  // batch=8
+auto b = builder.parameter!(float, vBatch, v3, v4)([8, 3, 4]);
+auto c = builder.matmul(a, b);  // (8, 2, 4)
+```
+
+## Training Loop Example
+
+```d
+// XOR problem
+auto backend = new GLBackend();
+auto builder = TypedBuilder(backend);
+
+enum v4 = value(4), v2 = value(2), v1 = value(1);
+
+// Input data (4 samples, 2 features)
+auto x = builder.parameter!(float, v4, v2)([4, 2], false);
+builder.upload(x, [0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f]);
+
+// Target labels (4 samples, 1 output)
+auto y = builder.parameter!(float, v4, v1)([4, 1], false);
+builder.upload(y, [0.0f, 1.0f, 1.0f, 0.0f]);
+
+// Network: 2 -> 4 -> 1 with ReLU
+auto w1 = builder.parameter!(float, v2, v4)([2, 4], true);
+auto w2 = builder.parameter!(float, v4, v1)([4, 1], true);
+
+// Initialize weights (small random values)
+builder.upload(w1, [0.5f, -0.3f, 0.2f, 0.4f, -0.1f, 0.6f, -0.4f, 0.3f]);
+builder.upload(w2, [0.3f, -0.5f, 0.4f, -0.2f]);
+
+// Build graph: x @ w1 -> relu -> @ w2 -> MSE loss
+auto h1 = builder.matmul(x, w1);           // (4,2) @ (2,4) -> (4,4)
+auto a1 = builder.relu(h1);                // (4,4)
+auto pred = builder.matmul(a1, w2);        // (4,4) @ (4,1) -> (4,1)
+auto diff = builder.sub(pred, y);          // (4,1)
+auto loss = builder.mul(diff, diff);       // MSE: (y_pred - y)^2
+
+// Create evaluator and optimizer
+auto eval = new Evaluator(backend, loss.node);
+auto sgd = new SGD(backend, 0.1f);
+auto params = [w1.node, w2.node];
+
+// Training loop
+foreach (epoch; 0 .. 1000) {
+    // Forward pass
+    auto lossView = eval.materialize();
+    
+    // Backward pass (computes gradients)
+    eval.backward();
+    
+    // Update weights
+    sgd.step(params);
+    
+    // Zero gradients for next iteration
+    sgd.zeroGrad(params);
+}
+
+// Check predictions
+auto h1_test = builder.matmul(x, w1);
+auto a1_test = builder.relu(h1_test);
+auto pred_test = builder.matmul(a1_test, w2);
+
+auto eval_test = new Evaluator(backend, pred_test.node);
+auto predView = eval_test.materialize();
+auto predictions = cast(float[])backend.download(predView.buffer, 4 * float.sizeof);
+
+// predictions ≈ [0.0, 1.0, 1.0, 0.0]
+```
+
+## Advanced: Direct Backend Usage
+
+For low-level control, you can use the backend directly (without TypedBuilder):
+
+```d
+auto backend = new CPUBackend();
+
+// Allocate buffers
+auto buf = backend.allocate(10 * float.sizeof);
+
+// Upload data
+backend.upload(buf, cast(const ubyte[])[1.0f, 2.0f, 3.0f]);
+
+// Create tensor views
+auto view = TensorView(buf, [3UL].idup, [1UL].idup, 0, float.sizeof);
+
+// Operations (all in-place, writing to pre-allocated output)
+auto outBuf = backend.allocate(10 * float.sizeof);
+auto outView = TensorView(outBuf, [3UL].idup, [1UL].idup, 0, float.sizeof);
+
+backend.add(outView, view, view);  // outView = view + view
+
+// Download result
+auto result = backend.download(outBuf, 3 * float.sizeof);
+```
+
+## Optimizers
+
+### SGD
+```d
+auto sgd = new SGD(backend, learningRate: 0.01f);
+
+// Update parameters: param -= learningRate * grad
+sgd.step([param1.node, param2.node]);
+
+// Zero gradients
+sgd.zeroGrad([param1.node, param2.node]);
+```
+
+## Backend Operations Reference
+
+All operations write to pre-allocated output buffers (in-place).
+
+**Unary**: `neg`, `exp`, `log`, `relu`, `sqrt`  
+**Binary**: `add`, `mul`, `sub`, `div`, `mulMask`  
+**Matrix**: `matmul` (supports batching)  
+**Reduce**: `sum`, `max` (along axis)  
+**Movement**: `reshape`, `permute`, `slice`  
+**Utility**: `zero`, `copy`, `broadcast`, `maxBackward`
+
+See `mvpgrad/source/backend.d` for the complete Backend interface.
+
+## Testing
+
+```bash
+# Run all tests
+cd mvpgrad
+dub test
+
+# Run specific test file
+dub test -- -s "XOR training"
+```
+
+## Performance Notes
+
+- GLBackend compiles shaders on first use, then caches them
+- Use batched operations when possible (batched matmul is faster than loop)
+- TypedBuilder validates shapes at compile time (zero runtime overhead)
+- Both backends support non-contiguous tensors (transposed, sliced)
+
+## Example: Gradient Checking
+
+```d
+import test_gradient_checking : numericalGradient;
+
+// Verify analytical gradients match numerical gradients
+auto param = builder.parameter!(float, v10)([10], true);
+auto loss = builder.mul(param, param);  // simple loss
+
+auto eval = new Evaluator(backend, loss.node);
+eval.materialize();
+eval.backward();
+
+// Check each parameter element
+foreach (i; 0 .. 10) {
+    float numGrad = numericalGradient(backend, param.node, loss.node, i);
+    float analyticGrad = gradData[i];
+    assert(abs(numGrad - analyticGrad) < 1e-5);
+}
+```
+
+## Architecture
+
+```
+TypedBuilder (compile-time shapes) 
+    ↓ builds
+OpGraph (computation graph structure)
+    ↓ executed by
+Evaluator (forward/backward passes)
+    ↓ uses
+Backend (CPU/GPU operations)
+```
+
+See `mvpgrad/PLAN.md` for detailed architecture documentation.
