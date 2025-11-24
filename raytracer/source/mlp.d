@@ -105,29 +105,63 @@ class TwoStageMLP {
     }
     
     /**
-     * Apply positional encoding (shared helper)
+     * Split positions into separate x, y, z arrays (CPU preprocessing)
      */
-    static float[] applyPositionalEncoding(float[] positions, size_t batchSize) {
-        import std.math : PI, sin, cos;
-        
-        float[] encoded = new float[batchSize * posEncSize];
+    static void splitPositions(float[] positions, size_t batchSize, 
+                               out float[] xCoords, out float[] yCoords, out float[] zCoords) {
+        xCoords.length = batchSize;
+        yCoords.length = batchSize;
+        zCoords.length = batchSize;
         
         foreach (i; 0 .. batchSize) {
-            float x = positions[i * 3 + 0];
-            float y = positions[i * 3 + 1];
-            float z = positions[i * 3 + 2];
-            
-            size_t outIdx = 0;
-            foreach (dim, coord; [x, y, z]) {
-                foreach (level; 0 .. L) {
-                    float freq = (1 << level) * PI;
-                    encoded[i * posEncSize + outIdx++] = sin(freq * coord);
-                    encoded[i * posEncSize + outIdx++] = cos(freq * coord);
-                }
-            }
+            xCoords[i] = positions[i * 3 + 0];
+            yCoords[i] = positions[i * 3 + 1];
+            zCoords[i] = positions[i * 3 + 2];
+        }
+    }
+    
+    /**
+     * Apply positional encoding using GPU sin/cos operations
+     * Input: separate x, y, z coordinate tensors (batch, 1) each
+     * Output: encoded positions (batch, 36)
+     */
+    auto buildPositionalEncodingGPU(XType, YType, ZType)(
+        XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
+    ) {
+        import std.math : PI;
+        
+        // Collect all sin/cos features
+        auto allFeatures = [
+            // Process each dimension (x, y, z)
+            xCoords, yCoords, zCoords
+        ].map!((coords) {
+            // For each frequency level
+            return iota(L).map!((level) {
+                import std.typecons : tuple;
+                float freq = (1 << level) * PI;
+                
+                // Create frequency scalar and broadcast to batch size
+                auto freqScalar = builder.parameter!(float, value(1))([1], false);
+                builder.upload(freqScalar, [freq]);
+                auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
+                
+                // Scale coordinates by frequency
+                auto scaled = builder.mul(coords, freqVec);
+                
+                // Return both sin and cos as a tuple for flattening
+                return tuple(builder.sin(scaled), builder.cos(scaled));
+            }).array;
+        }).join  // Flatten the outer array
+         .map!(t => [t[0], t[1]])  // Convert tuples to arrays
+         .join;  // Flatten to single array of all features
+        
+        // Concatenate all features: (batch, 1) + (batch, 1) + ... -> (batch, 36)
+        auto result = allFeatures[0];
+        foreach (feat; allFeatures[1 .. $]) {
+            result = builder.concat!1(result, feat);
         }
         
-        return encoded;
+        return result;
     }
     
     /**
@@ -182,6 +216,9 @@ class TwoStageMLP {
      */
     void train(float[] positions, float[] targets, size_t batchSize) {
         import std.random : uniform;
+        import std.algorithm : map;
+        import std.range : iota;
+        import std.array : array;
         
         // Create jittered positions for coarse stage (offset by random amount)
         float[] jitteredPositions = new float[positions.length];
@@ -193,18 +230,33 @@ class TwoStageMLP {
             jitteredPositions[i * 3 + 2] = positions[i * 3 + 2] + uniform(-jitterScale, jitterScale);
         }
         
-        // Encode both exact and jittered positions
-        auto encodedExact = applyPositionalEncoding(positions, batchSize);
-        auto encodedJittered = applyPositionalEncoding(jitteredPositions, batchSize);
+        // Split positions into x, y, z arrays
+        float[] xExact, yExact, zExact;
+        float[] xJittered, yJittered, zJittered;
+        splitPositions(positions, batchSize, xExact, yExact, zExact);
+        splitPositions(jitteredPositions, batchSize, xJittered, yJittered, zJittered);
+        
+        // Upload coordinate arrays and build encoding on GPU
+        auto uploadCoord(float[] data) {
+            auto param = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+            builder.upload(param, data);
+            return param;
+        }
+        
+        auto xParamExact = uploadCoord(xExact);
+        auto yParamExact = uploadCoord(yExact);
+        auto zParamExact = uploadCoord(zExact);
+        auto encodedExact = buildPositionalEncodingGPU(xParamExact, yParamExact, zParamExact, batchSize);
+        
+        auto xParamJittered = uploadCoord(xJittered);
+        auto yParamJittered = uploadCoord(yJittered);
+        auto zParamJittered = uploadCoord(zJittered);
+        auto encodedJittered = buildPositionalEncodingGPU(xParamJittered, yParamJittered, zParamJittered, batchSize);
         
         // Coarse stage: uses jittered positions (forces it to learn smooth features)
-        auto posParamJittered = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
-        builder.upload(posParamJittered, encodedJittered);
-        auto state = forwardCoarse(posParamJittered, batchSize);
+        auto state = forwardCoarse(encodedJittered, batchSize);
         
         // Fine stage: uses exact positions (can learn precise details)
-        auto posParamExact = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
-        builder.upload(posParamExact, encodedExact);
         
         // Concatenate state with EXACT position encoding for fine stage
         auto concatenated = builder.concat!1(state, posParamExact);  // (batch, 8+36=44)
@@ -241,12 +293,19 @@ class TwoStageMLP {
      * Predict state vectors at coarse resolution (for rendering)
      */
     float[] predictCoarse(float[] positions, size_t batchSize) {
-        auto encoded = applyPositionalEncoding(positions, batchSize);
+        // Split positions and build encoding on GPU
+        float[] xCoords, yCoords, zCoords;
+        splitPositions(positions, batchSize, xCoords, yCoords, zCoords);
         
-        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
-        builder.upload(posParam, encoded);
+        auto xParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        auto yParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        auto zParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        builder.upload(xParam, xCoords);
+        builder.upload(yParam, yCoords);
+        builder.upload(zParam, zCoords);
         
-        auto state = forwardCoarse(posParam, batchSize);
+        auto encoded = buildPositionalEncodingGPU(xParam, yParam, zParam, batchSize);
+        auto state = forwardCoarse(encoded, batchSize);
         auto eval = new Evaluator(backend, state.node);
         auto resultView = eval.materialize();
         
@@ -384,34 +443,66 @@ class SceneMLP {
     }
     
     /**
-     * Apply positional encoding to raw XYZ coordinates
-     * Input: (batch, 3) raw positions
-     * Output: (batch, 36) encoded features
+     * Split positions into separate x, y, z arrays (CPU preprocessing)
      */
-    float[] applyPositionalEncoding(float[] positions, size_t batchSize) {
-        import std.math : PI, sin, cos;
-        
-        float[] encoded = new float[batchSize * posEncSize];
+    static void splitPositions(float[] positions, size_t batchSize, 
+                               out float[] xCoords, out float[] yCoords, out float[] zCoords) {
+        xCoords.length = batchSize;
+        yCoords.length = batchSize;
+        zCoords.length = batchSize;
         
         foreach (i; 0 .. batchSize) {
-            float x = positions[i * 3 + 0];
-            float y = positions[i * 3 + 1];
-            float z = positions[i * 3 + 2];
-            
-            size_t outIdx = 0;
-            
-            // For each input dimension
-            foreach (dim, coord; [x, y, z]) {
-                // For each frequency level
-                foreach (level; 0 .. L) {
-                    float freq = (1 << level) * PI;  // 2^level * π
-                    encoded[i * posEncSize + outIdx++] = sin(freq * coord);
-                    encoded[i * posEncSize + outIdx++] = cos(freq * coord);
-                }
-            }
+            xCoords[i] = positions[i * 3 + 0];
+            yCoords[i] = positions[i * 3 + 1];
+            zCoords[i] = positions[i * 3 + 2];
+        }
+    }
+    
+    /**
+     * Apply positional encoding using GPU sin/cos operations
+     * Input: separate x, y, z coordinate tensors (batch, 1) each
+     * Output: encoded positions (batch, 36)
+     */
+    auto buildPositionalEncodingGPU(XType, YType, ZType)(
+        XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
+    ) {
+        import std.math : PI;
+        import std.algorithm : map, join;
+        import std.range : iota;
+        import std.array : array;
+        import std.typecons : tuple;
+        
+        // Collect all sin/cos features
+        auto allFeatures = [
+            // Process each dimension (x, y, z)
+            xCoords, yCoords, zCoords
+        ].map!((coords) {
+            // For each frequency level
+            return iota(L).map!((level) {
+                float freq = (1 << level) * PI;
+                
+                // Create frequency scalar and broadcast to batch size
+                auto freqScalar = builder.parameter!(float, value(1))([1], false);
+                builder.upload(freqScalar, [freq]);
+                auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
+                
+                // Scale coordinates by frequency
+                auto scaled = builder.mul(coords, freqVec);
+                
+                // Return both sin and cos as a tuple for flattening
+                return tuple(builder.sin(scaled), builder.cos(scaled));
+            }).array;
+        }).join  // Flatten the outer array
+         .map!(t => [t[0], t[1]])  // Convert tuples to arrays
+         .join;  // Flatten to single array of all features
+        
+        // Concatenate all features: (batch, 1) + (batch, 1) + ... -> (batch, 36)
+        auto result = allFeatures[0];
+        foreach (feat; allFeatures[1 .. $]) {
+            result = builder.concat!1(result, feat);
         }
         
-        return encoded;
+        return result;
     }
     
     // Forward pass
@@ -442,16 +533,27 @@ class SceneMLP {
     
     // Train on samples: positions (N, 3) -> targets (N, 3)
     void train(float[] positions, float[] targets, size_t batchSize) {
-        // Apply positional encoding first
-        auto encoded = applyPositionalEncoding(positions, batchSize);
+        import std.algorithm : map;
+        import std.range : iota;
+        import std.array : array;
         
-        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
-        builder.upload(posParam, encoded);
+        // Split positions and build encoding on GPU
+        float[] xCoords, yCoords, zCoords;
+        splitPositions(positions, batchSize, xCoords, yCoords, zCoords);
+        
+        auto xParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        auto yParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        auto zParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        builder.upload(xParam, xCoords);
+        builder.upload(yParam, yCoords);
+        builder.upload(zParam, zCoords);
+        
+        auto encoded = buildPositionalEncodingGPU(xParam, yParam, zParam, batchSize);
         
         auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
         builder.upload(targetParam, targets);
         
-        auto pred = forward(posParam, batchSize);
+        auto pred = forward(encoded, batchSize);
         auto diff = builder.sub(pred, targetParam);
         auto squaredError = builder.mul(diff, diff);
         
@@ -476,13 +578,19 @@ class SceneMLP {
     // Input: flat array [x1,y1,z1, x2,y2,z2, ...]
     // Output: flat array [r1,g1,b1, r2,g2,b2, ...]
     float[] predictBatch(float[] positions, size_t batchSize) {
-        // Apply positional encoding first
-        auto encoded = applyPositionalEncoding(positions, batchSize);
+        // Split positions and build encoding on GPU
+        float[] xCoords, yCoords, zCoords;
+        splitPositions(positions, batchSize, xCoords, yCoords, zCoords);
         
-        auto posParam = builder.parameter!(float, vBatch, v36)([batchSize, posEncSize], false);
-        builder.upload(posParam, encoded);
+        auto xParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        auto yParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        auto zParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
+        builder.upload(xParam, xCoords);
+        builder.upload(yParam, yCoords);
+        builder.upload(zParam, zCoords);
         
-        auto pred = forward(posParam, batchSize);
+        auto encoded = buildPositionalEncodingGPU(xParam, yParam, zParam, batchSize);
+        auto pred = forward(encoded, batchSize);
         auto eval = new Evaluator(backend, pred.node);
         auto resultView = eval.materialize();
         
