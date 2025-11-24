@@ -281,6 +281,36 @@ backend.add(outView, view, view);  // outView = view + view
 auto result = backend.download(outBuf, 3 * float.sizeof);
 ```
 
+### GL Backend Interop
+
+When using `GLBackend`, you can get the underlying OpenGL buffer handle for interoperability with other OpenGL code:
+
+```d
+import glbackend;
+
+auto backend = new GLBackend();
+auto buffer = backend.allocate(1024);
+
+// Get the OpenGL buffer handle (GLuint)
+GLuint glHandle = backend.getGLHandle(buffer);
+
+// Use with other OpenGL code
+glBindBuffer(GL_SHADER_STORAGE_BUFFER, glHandle);
+// ... perform GL operations ...
+glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+
+// MVPGrad continues to manage the buffer lifecycle
+backend.free(buffer);
+```
+
+This is useful for:
+- Rendering results from compute shaders
+- Sharing buffers with visualization libraries
+- Integrating with existing OpenGL codebases
+- Direct GPU-to-GPU data transfers
+
+**Note**: The backend still owns the buffer. Don't call `glDeleteBuffers` on the handle yourself - use `backend.free()` instead.
+
 ## Optimizers
 
 ### SGD
