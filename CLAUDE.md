@@ -1,4 +1,4 @@
-# Coding Guidelines for TinyGrad-D
+# Coding Guidelines for CacheTracer
 
 ## Error Handling Philosophy
 

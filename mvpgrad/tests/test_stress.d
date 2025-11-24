@@ -1,5 +1,5 @@
 /**
- * Stress tests for TinyGrad-D.
+ * Stress tests for mvpgrad.
  * Tests edge cases, large networks, and extreme values.
  */
 module test_stress;

@@ -1,5 +1,5 @@
 /**
- * Integration tests for TinyGrad-D.
+ * Integration tests for MVPGrad.
  * 
  * These tests verify that different components work together correctly.
  */

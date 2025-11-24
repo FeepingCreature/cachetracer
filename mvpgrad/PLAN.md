@@ -1,4 +1,4 @@
-# TinyGrad-D: OpenGL Compute Shader Autograd Framework
+# MVPGrad: OpenGL Compute Shader Autograd Framework
 
 ## Project Overview
 A minimal autograd/neural network framework in D using OpenGL 4.3+ compute shaders for GPU acceleration. Inspired by tinygrad's philosophy of minimal operations and maximum simplicity.

@@ -1,0 +1,16 @@
+{
+    "name": "raytracer",
+    "description": "GPU raytracer using mvpgrad",
+    "authors": ["TinyGrad-D Contributors"],
+    "copyright": "Copyright © 2025",
+    "license": "MIT",
+    "targetType": "executable",
+    "targetPath": "bin",
+
+    "sourcePaths": ["source"],
+    "importPaths": ["source"],
+    
+    "dependencies": {
+        "cachetracer:mvpgrad": "*"
+    }
+}

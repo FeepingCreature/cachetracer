@@ -1,0 +1,39 @@
+{
+    "name": "mvpgrad",
+    "description": "GPU-accelerated tensor library with autograd, minimum viable product for the raytracer",
+    "authors": ["MVPGrad Contributors"],
+    "copyright": "Copyright © 2025",
+    "license": "MIT",
+    "targetType": "library",
+    
+    "sourcePaths": ["source"],
+    "importPaths": ["source"],
+    
+    "libs": ["GL", "EGL"],
+    "versions": ["GL_43"],
+    
+    "dependencies": {
+        "dshould": "*"
+    },
+    
+    "configurations": [
+        {
+            "name": "library",
+            "targetType": "library"
+        },
+        {
+            "name": "unittest",
+            "targetType": "executable",
+            "targetPath": "bin",
+            "sourcePaths": ["source", "tests"],
+            "importPaths": ["source", "tests"],
+            "preBuildCommands": [
+                "mkdir -p bin && $DUB run --compiler=$$DC unit-threaded -c gen_ut_main -- -f bin/ut_main.d"
+            ],
+            "mainSourceFile": "bin/ut_main.d",
+            "dependencies": {
+                "unit-threaded": "*"
+            }
+        }
+    ]
+}

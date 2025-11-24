@@ -1,4 +1,4 @@
-# TinyGrad-D Development Session Notes
+# MVPGrad Development Session Notes
 
 ## Session 1 Summary (2025-11-18)
 

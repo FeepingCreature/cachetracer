@@ -1,45 +1,11 @@
 {
-    "name": "tinygrad-d",
-    "description": "OpenGL Compute Shader Autograd Framework with Compile-Time Shape Safety",
-    "authors": ["TinyGrad-D Contributors"],
+    "name": "cachetracer",
+    "description": "AI-based caching raytracer",
+    "authors": ["CacheTracer Contributors"],
     "copyright": "Copyright © 2025",
     "license": "MIT",
-    "targetType": "executable",
-    "sourcePaths": ["source"],
-    "importPaths": ["source"],
-    "libs": ["GL", "EGL"],
-    "versions": ["GL_43"],
-    "dependencies": {
-        "dshould": "*",
-        "unit-threaded": "*"
-    },
-    "configurations": [
-        {
-            "name": "application",
-            "targetType": "executable",
-            "mainSourceFile": "source/app.d",
-            "excludedSourceFiles": ["source/*test*.d", "tests/*"]
-        },
-        {
-            "name": "unittest",
-            "targetType": "executable",
-            "targetPath": "bin",
-            "sourcePaths": ["source", "tests"],
-            "importPaths": ["source", "tests"],
-            "preBuildCommands": ["mkdir -p bin && $DUB run --compiler=$$DC unit-threaded -c gen_ut_main -- -f bin/ut_main.d"],
-            "mainSourceFile": "bin/ut_main.d",
-            "excludedSourceFiles": ["source/app.d"],
-            "dependencies": {
-                "unit-threaded": "*"
-            }
-        }
-    ],
-    "buildTypes": {
-        "debug": {
-            "buildOptions": ["debugMode", "debugInfo"]
-        },
-        "release": {
-            "buildOptions": ["releaseMode", "optimize", "inline"]
-        }
-    }
+    "subPackages": [
+        "./mvpgrad",
+        "./raytracer"
+    ]
 }
