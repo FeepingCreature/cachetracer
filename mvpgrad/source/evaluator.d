@@ -437,7 +437,14 @@ class Evaluator
             {
                 if (input in nodeIds)
                 {
-                    f.writefln("  node%d -> node%d;", nodeIds[input], i);
+                    // Get dimensions from forward cache
+                    string dimsLabel = "";
+                    if (input in forwardCache)
+                    {
+                        auto dims = forwardCache[input].dims;
+                        dimsLabel = format!" [label=\"%(%d×%)\"]"(dims);
+                    }
+                    f.writefln("  node%d -> node%d%s;", nodeIds[input], i, dimsLabel);
                 }
             }
         }
