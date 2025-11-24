@@ -19,11 +19,32 @@ class GLBackend : Backend
 {
     private GLContext context;
     private GLuint[size_t] bufferMap;  // BufferID.id -> GL buffer handle
-    private size_t[size_t] bufferSizes;  // BufferID.id -> buffer size in bytes
+    private size_t[size_t] bufferSizes;  // BufferID.id -> buffer size in bytes (power of two)
     private size_t nextID = 1;
     
-    // Buffer cache: size -> list of free BufferIDs
+    // Buffer cache: power-of-two size -> list of free BufferIDs
     private BufferID[][size_t] freeList;
+    
+    /**
+     * Round up to next power of two using bit manipulation.
+     * Returns the smallest power of two >= n.
+     */
+    private static size_t nextPowerOfTwo(size_t n)
+    {
+        if (n == 0) return 1;
+
+        // Fill all bits below the highest set bit
+        n--;
+        n |= n >> 1;
+        n |= n >> 2;
+        n |= n >> 4;
+        n |= n >> 8;
+        n |= n >> 16;
+        n |= n >> 32;  // For 64-bit size_t
+        n++;
+        
+        return n;
+    }
     
     // Shader cache: cache key -> compiled shader
     private ComputeShader[string] shaderCache;
@@ -77,12 +98,15 @@ class GLBackend : Backend
     {
         import gl;
 
-        // Check freelist first for a cached buffer of exact size
-        if (bytes in freeList && freeList[bytes].length > 0)
+        // Round up to next power of two for better freelist reuse
+        size_t allocSize = nextPowerOfTwo(bytes);
+
+        // Check freelist first for a cached buffer of this power-of-two size
+        if (allocSize in freeList && freeList[allocSize].length > 0)
         {
             // Reuse a cached buffer
-            auto id = freeList[bytes][$-1];
-            freeList[bytes].length -= 1;
+            auto id = freeList[allocSize][$-1];
+            freeList[allocSize].length -= 1;
             return id;
         }
 
@@ -92,12 +116,12 @@ class GLBackend : Backend
         GLuint buffer;
         glGenBuffers(1, &buffer);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
-        glBufferData(GL_SHADER_STORAGE_BUFFER, bytes, null, GL_DYNAMIC_DRAW);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, allocSize, null, GL_DYNAMIC_DRAW);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
         context.checkError();
         
         bufferMap[id.id] = buffer;
-        bufferSizes[id.id] = bytes;
+        bufferSizes[id.id] = allocSize;  // Store allocated size (power of two)
         return id;
     }
     
@@ -105,9 +129,11 @@ class GLBackend : Backend
     {
         assert(buffer.id in bufferMap, "Buffer ID must be in bufferMap");
         
-        // Add to freelist instead of deleting GL buffer
-        size_t size = bufferSizes[buffer.id];
-        freeList[size] ~= buffer;
+        // Get the allocated size (which is already a power of two)
+        size_t allocSize = bufferSizes[buffer.id];
+        
+        // Add to freelist for this power-of-two size
+        freeList[allocSize] ~= buffer;
         // Note: GL buffer remains allocated in bufferMap for reuse
     }
     
