@@ -91,6 +91,8 @@ auto y = builder.exp(x);        // e^x
 auto y = builder.log(x);        // ln(x)
 auto y = builder.relu(x);       // max(0, x)
 auto y = builder.sqrt(x);       // √x
+auto y = builder.sin(x);        // sin(x)
+auto y = builder.cos(x);        // cos(x)
 auto y = builder.sigmoid(x);    // 1/(1 + e^(-x))
 ```
 
