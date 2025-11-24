@@ -10,6 +10,7 @@ import symbolic;
 import evaluator;
 import optimizer;
 import scene;
+import camera;
 
 /**
  * MLP that learns to predict [sdf, r, g, b] from [x, y, z]
