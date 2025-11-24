@@ -21,6 +21,7 @@ import scene;
 import camera;
 import mlp;
 import backend;
+import glbackend;
 import builder;
 
 // Window state (replaces __gshared globals)
@@ -484,7 +485,7 @@ void main()
     
     // Initialize MLP
     writeln("Initializing neural network...");
-    auto backend = new CPUBackend();  // Could use GLBackend() for GPU
+    auto backend = new GLBackend();  // GPU acceleration!
     auto mlp = new SceneMLP(backend);
     bool useMLPRendering = false;  // Start with ground truth
     
