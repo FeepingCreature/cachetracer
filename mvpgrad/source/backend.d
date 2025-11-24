@@ -143,6 +143,8 @@ interface Backend
     void log(TensorView output, TensorView input);
     void relu(TensorView output, TensorView input);
     void sqrt(TensorView output, TensorView input);
+    void sin(TensorView output, TensorView input);
+    void cos(TensorView output, TensorView input);
     
     // Binary operations (in-place write to output)
     void add(TensorView output, TensorView a, TensorView b);
@@ -368,6 +370,18 @@ class CPUBackend : Backend
     {
         import std.math : sqrt;
         unaryOp!(a => sqrt(a))(this, output, input);
+    }
+    
+    void sin(TensorView output, TensorView input)
+    {
+        import std.math : sin;
+        unaryOp!(a => sin(a))(this, output, input);
+    }
+    
+    void cos(TensorView output, TensorView input)
+    {
+        import std.math : cos;
+        unaryOp!(a => cos(a))(this, output, input);
     }
     
     /**

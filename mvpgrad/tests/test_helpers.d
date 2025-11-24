@@ -139,7 +139,7 @@ void testUnaryOp(OpNode)(Backend backend, const float[] input, const float[] exp
 /**
  * Helper to test a simple unary operation forward pass with approximate comparison.
  */
-void testUnaryOpApprox(OpNode)(Backend backend, const float[] input, const float[] expected, double error = 1e-5)
+void testUnaryOpApprox(OpNode)(Backend backend, const float[] input, const float[] expected, double error_ = 1e-5)
 {
     import dshould;
     
@@ -152,7 +152,7 @@ void testUnaryOpApprox(OpNode)(Backend backend, const float[] input, const float
     auto result = output.download(backend);
     foreach (i; 0 .. result.length)
     {
-        result[i].should.be.approximately(expected[i], error=error);
+        result[i].should.be.approximately(expected[i], error=error_);
     }
     
     a.cleanup(backend);

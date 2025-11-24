@@ -384,4 +384,66 @@ static foreach (backendName; ["CPU", "GL"])
             bGrad[i].should.be.approximately(numGradB, error=0.2);
         }
     }
+
+    @("Gradient checking - Sin with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
+        
+        scope backend = createBackendForGradCheck(backendName);
+    
+        // Create graph: loss = sin(a)^2
+        auto a = TestParam.create(backend, 3, [0.5f, 1.0f, 1.5f]);
+
+        // Build graph: sin(a)^2
+        auto sinNode = new SinNode();
+        sinNode.inputs = [a.node];
+        auto square = new MulNode();
+        square.inputs = [sinNode, sinNode];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        // Check numerical gradients
+        foreach (i; 0 .. 3)
+        {
+            float numGrad = numericalGradient(backend, a.node, square, i);
+            auto aGrad = a.downloadGrad(backend);
+            aGrad[i].should.be.approximately(numGrad, error=0.2);
+        }
+        a.cleanup(backend);
+    }
+
+    @("Gradient checking - Cos with " ~ backendName ~ " backend")
+    unittest
+    {
+        import test_helpers;
+        
+        scope backend = createBackendForGradCheck(backendName);
+    
+        // Create graph: loss = cos(a)^2
+        auto a = TestParam.create(backend, 3, [0.5f, 1.0f, 1.5f]);
+
+        // Build graph: cos(a)^2
+        auto cosNode = new CosNode();
+        cosNode.inputs = [a.node];
+        auto square = new MulNode();
+        square.inputs = [cosNode, cosNode];
+
+        // Compute analytical gradients
+        auto eval = new Evaluator(backend, square);
+        eval.materialize();
+        eval.backward();
+
+        // Check numerical gradients
+        foreach (i; 0 .. 3)
+        {
+            float numGrad = numericalGradient(backend, a.node, square, i);
+            auto aGrad = a.downloadGrad(backend);
+            aGrad[i].should.be.approximately(numGrad, error=0.01);
+        }
+        a.cleanup(backend);
+    }
 }

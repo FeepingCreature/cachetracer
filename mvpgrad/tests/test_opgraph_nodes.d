@@ -205,6 +205,26 @@ static foreach (backendName; ["CPU", "GL"])
             [1.0f, 2.0f, 3.0f, 4.0f]);
     }
 
+    @("SinNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        import std.math : sin, PI;
+        scope backend = createBackend(backendName);
+        testUnaryOpApprox!SinNode(backend,
+            [0.0f, PI/6.0f, PI/4.0f, PI/2.0f],
+            [sin(0.0f), sin(PI/6.0f), sin(PI/4.0f), sin(PI/2.0f)]);
+    }
+
+    @("CosNode forward pass with " ~ backendName ~ " backend")
+    unittest
+    {
+        import std.math : cos, PI;
+        scope backend = createBackend(backendName);
+        testUnaryOpApprox!CosNode(backend,
+            [0.0f, PI/6.0f, PI/3.0f, PI/2.0f],
+            [cos(0.0f), cos(PI/6.0f), cos(PI/3.0f), cos(PI/2.0f)]);
+    }
+
     @("ReluNode backward pass with " ~ backendName ~ " backend")
     unittest
     {

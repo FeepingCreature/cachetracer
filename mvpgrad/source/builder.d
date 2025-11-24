@@ -189,6 +189,20 @@ struct TypedBuilder
         return TypedNode!(T, Shapes)(node, input.dims);
     }
     
+    auto sin(T, Shapes...)(TypedNode!(T, Shapes) input)
+    {
+        auto node = new SinNode();
+        node.inputs = [input.node];
+        return TypedNode!(T, Shapes)(node, input.dims);
+    }
+    
+    auto cos(T, Shapes...)(TypedNode!(T, Shapes) input)
+    {
+        auto node = new CosNode();
+        node.inputs = [input.node];
+        return TypedNode!(T, Shapes)(node, input.dims);
+    }
+    
     // Matrix multiplication - build graph node
     // For now, simplified to 2D only
     auto matmul(T, Value M, Value K, Value N)(

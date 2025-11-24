@@ -329,6 +329,16 @@ class GLBackend : Backend
         dispatchElementwise("sqrt(in_a.data[in_a_idx])", output, [input]);
     }
     
+    void sin(TensorView output, TensorView input)
+    {
+        dispatchElementwise("sin(in_a.data[in_a_idx])", output, [input]);
+    }
+    
+    void cos(TensorView output, TensorView input)
+    {
+        dispatchElementwise("cos(in_a.data[in_a_idx])", output, [input]);
+    }
+    
     // Binary operations
     void add(TensorView output, TensorView a, TensorView b)
     {

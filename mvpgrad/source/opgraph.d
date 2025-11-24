@@ -332,6 +332,114 @@ class LogNode : OpNode  // output = log(input)
     }
 }
 
+class SinNode : OpNode  // output = sin(input)
+{
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sin requires 1 input");
+        backend.sin(output, inputValues[0]);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Sin has 1 input");
+        assert(savedData.length == 1, "Sin needs saved input");
+        
+        // d/dx sin(x) = cos(x)
+        // savedData = [x] (input)
+        
+        // Compute cos(input)
+        auto cosBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
+        auto cosView = TensorView(
+            cosBuffer,
+            savedData[0].dims,
+            savedData[0].strides,
+            0,
+            savedData[0].elementSize
+        );
+        backend.cos(cosView, savedData[0]);
+        
+        // grad_input = grad_output * cos(x)
+        backend.mul(gradInputs[0], gradOutput, cosView);
+        
+        backend.free(cosBuffer);
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need input for cos(x)
+    override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Sin requires 1 input");
+        return inputValues[0].dims.dup;
+    }
+}
+
+class CosNode : OpNode  // output = cos(input)
+{
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Cos requires 1 input");
+        backend.cos(output, inputValues[0]);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Cos has 1 input");
+        assert(savedData.length == 1, "Cos needs saved input");
+        
+        // d/dx cos(x) = -sin(x)
+        // savedData = [x] (input)
+        
+        // Compute sin(input)
+        auto sinBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
+        auto sinView = TensorView(
+            sinBuffer,
+            savedData[0].dims,
+            savedData[0].strides,
+            0,
+            savedData[0].elementSize
+        );
+        backend.sin(sinView, savedData[0]);
+        
+        // Compute -sin(x)
+        auto negSinBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
+        auto negSinView = TensorView(
+            negSinBuffer,
+            savedData[0].dims,
+            savedData[0].strides,
+            0,
+            savedData[0].elementSize
+        );
+        backend.neg(negSinView, sinView);
+        
+        // grad_input = grad_output * (-sin(x))
+        backend.mul(gradInputs[0], gradOutput, negSinView);
+        
+        backend.free(sinBuffer);
+        backend.free(negSinBuffer);
+    }
+    
+    override bool needsSavedInputs() { return true; }  // Need input for sin(x)
+    override bool needsSavedOutput() { return false; }
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Cos requires 1 input");
+        return inputValues[0].dims.dup;
+    }
+}
+
 class SqrtNode : OpNode  // output = sqrt(input)
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)
