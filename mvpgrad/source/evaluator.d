@@ -11,6 +11,7 @@ import std.datetime.stopwatch : StopWatch, AutoStart;
 import std.process : environment;
 import std.format : format;
 import std.string : lastIndexOf;
+import std.math : abs;
 
 /**
  * Per-node profiling information.
@@ -322,6 +323,46 @@ class Evaluator
     }
     
     /**
+     * Convert a value in [0, 1] to a color string using a green->yellow->red gradient.
+     * 0.0 = green (fast), 1.0 = red (slow)
+     */
+    private static string valueToColor(double value)
+    {
+        import std.algorithm : clamp;
+        import std.math : floor;
+        
+        // Clamp to [0, 1]
+        value = clamp(value, 0.0, 1.0);
+        
+        // Use HSV color space: Hue from 120° (green) to 0° (red)
+        // Saturation = 0.8, Value = 0.95 for good visibility
+        double hue = (1.0 - value) * 120.0;  // 120° (green) to 0° (red)
+        double sat = 0.8;
+        double val = 0.95;
+        
+        // Convert HSV to RGB
+        double c = val * sat;
+        double x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs);
+        double m = val - c;
+        
+        double r, g, b;
+        if (hue <= 60.0) {
+            r = c; g = x; b = 0.0;
+        } else if (hue <= 120.0) {
+            r = x; g = c; b = 0.0;
+        } else {
+            r = 0.0; g = 0.0; b = 0.0;  // Should not happen with our range
+        }
+        
+        // Convert to RGB [0, 255] and format as hex
+        int rInt = cast(int)(floor((r + m) * 255.0));
+        int gInt = cast(int)(floor((g + m) * 255.0));
+        int bInt = cast(int)(floor((b + m) * 255.0));
+        
+        return format!"#%02X%02X%02X"(rInt, gInt, bInt);
+    }
+    
+    /**
      * Dump profiling info to DOT file if MVPGRAD_PROFILE env var is set.
      * 
      * Set MVPGRAD_PROFILE=1 to enable profiling.
@@ -353,17 +394,35 @@ class Evaluator
             nodeIds[prof.node] = i;
         }
         
+        // Find min and max times for color scaling
+        double minTime = double.infinity;
+        double maxTime = -double.infinity;
+        foreach (prof; profiles)
+        {
+            if (prof.timeMs < minTime) minTime = prof.timeMs;
+            if (prof.timeMs > maxTime) maxTime = prof.timeMs;
+        }
+        
+        // Avoid division by zero if all times are equal
+        if (maxTime == minTime) maxTime = minTime + 1.0;
+        
         // Write node definitions with timing info
         foreach (i, prof; profiles)
         {
-            // Color-code by time (red for slow, green for fast)
-            string color = "lightblue";
-            if (prof.timeMs > 1.0)
-                color = "salmon";
-            else if (prof.timeMs > 0.1)
-                color = "lightyellow";
-            else
-                color = "lightgreen";
+            // Map time to [0, 1] range (log scale for better visualization)
+            import std.math : log;
+            double normalizedTime;
+            if (maxTime > 0.0) {
+                // Use log scale for better discrimination
+                double logMin = log(minTime + 0.001);  // Add small offset to avoid log(0)
+                double logMax = log(maxTime + 0.001);
+                double logTime = log(prof.timeMs + 0.001);
+                normalizedTime = (logTime - logMin) / (logMax - logMin);
+            } else {
+                normalizedTime = 0.0;
+            }
+            
+            string color = valueToColor(normalizedTime);
             
             f.writefln(`  node%d [label="%s\n%.3f ms", fillcolor="%s"];`, 
                        i, prof.opType, prof.timeMs, color);
@@ -386,6 +445,8 @@ class Evaluator
         f.writeln("}");
         
         writefln("Profiling data written to: %s", filename);
+        writefln("  Time range: %.3f ms to %.3f ms", minTime, maxTime);
+        writefln("  Colors: green (fast) -> yellow (medium) -> red (slow)");
         writefln("Generate visualization with: dot -Tpng %s -o %s.png", filename, filename);
     }
     
