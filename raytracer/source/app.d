@@ -260,9 +260,12 @@ void renderFrameMLP(SceneMLP mlp, Camera camera, int width, int height, ubyte[] 
     // Batched raymarch
     auto hitDistances = raymarchMLPBatched(mlp, rayOrigins, rayDirs, numRays);
     
-    // Evaluate colors for hits
+    // Build hit lookup: maps ray index -> result array index
+    int[] hitToResult = new int[numRays];
+    foreach (i; 0 .. numRays) hitToResult[i] = -1;  // -1 = no hit
+    
     float[] hitPositions;
-    int[] hitIndices;
+    int hitCount = 0;
     
     foreach (i; 0 .. numRays) {
         if (hitDistances[i] > 0.0f) {
@@ -270,14 +273,15 @@ void renderFrameMLP(SceneMLP mlp, Camera camera, int width, int height, ubyte[] 
             hitPositions ~= hitPos.x;
             hitPositions ~= hitPos.y;
             hitPositions ~= hitPos.z;
-            hitIndices ~= i;
+            hitToResult[i] = hitCount;
+            hitCount++;
         }
     }
     
     // Get colors in batch
     float[] colors;
-    if (hitIndices.length > 0) {
-        colors = mlp.predictBatch(hitPositions, hitIndices.length);
+    if (hitCount > 0) {
+        colors = mlp.predictBatch(hitPositions, hitCount);
     }
     
     // Fill pixels
@@ -287,9 +291,8 @@ void renderFrameMLP(SceneMLP mlp, Camera camera, int width, int height, ubyte[] 
             Vec3 color;
             
             if (hitDistances[idx] > 0.0f) {
-                // Find this pixel in the hit results
-                import std.algorithm : countUntil;
-                auto hitIdx = hitIndices.countUntil(idx);
+                // Direct lookup: O(1) instead of O(n) search
+                auto hitIdx = hitToResult[idx];
                 if (hitIdx >= 0) {
                     // Get color from batch results (skip SDF component)
                     color = Vec3(
