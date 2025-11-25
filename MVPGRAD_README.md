@@ -107,6 +107,50 @@ auto z = builder.div(x, y);     // x / y
 
 All binary ops require matching shapes (checked at compile time).
 
+### Reduce Operations
+
+Reduce operations aggregate values along a specified axis, removing that dimension from the output shape:
+
+```d
+// Sum all values along an axis
+enum v2 = value(2), v3 = value(3);
+auto a = builder.parameter!(float, v2, v3)([2, 3]);  // (2, 3)
+
+// Sum along axis 0 (rows): (2, 3) -> (3,)
+auto colSums = builder.sum!0(a);  // [sum of each column]
+
+// Sum along axis 1 (columns): (2, 3) -> (2,)
+auto rowSums = builder.sum!1(a);  // [sum of each row]
+
+// Max works the same way
+auto colMaxes = builder.max!0(a);  // (2, 3) -> (3,) - max of each column
+auto rowMaxes = builder.max!1(a);  // (2, 3) -> (2,) - max of each row
+```
+
+**Syntax**: `sum!axis(input)` or `max!axis(input)`
+- `axis` - which dimension to reduce (compile-time constant)
+- The output shape has the specified axis removed
+- All other dimensions remain unchanged
+
+**Example with concrete values**:
+```d
+// Input: [[1, 2, 3],
+//         [4, 5, 6]]
+auto a = builder.parameter!(float, v2, v3)([2, 3]);
+builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+
+auto colSums = builder.sum!0(a);   // [5, 7, 9] - (1+4, 2+5, 3+6)
+auto rowSums = builder.sum!1(a);   // [6, 15] - (1+2+3, 4+5+6)
+auto colMaxes = builder.max!0(a);  // [4, 5, 6] - max of each column
+auto rowMaxes = builder.max!1(a);  // [3, 6] - max of each row
+```
+
+These operations are useful for:
+- Computing totals or averages
+- Finding maximum values in batches
+- Normalizing data
+- Implementing loss functions (e.g., mean squared error)
+
 ### Broadcasting
 
 Add a new dimension to a tensor by broadcasting:

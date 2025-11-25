@@ -15,6 +15,9 @@ enum isValue(alias v) = is(typeof(v) == Value);
 // Helper to insert a type at a specific position in a type sequence
 alias InsertAt(size_t index, alias v, Args...) = AliasSeq!(Args[0..index], v, Args[index..$]);
 
+// Helper to remove a type at a specific position in a type sequence
+alias RemoveAt(size_t index, Args...) = AliasSeq!(Args[0..index], Args[index+1..$]);
+
 struct TypedNode(T, Shapes...)
 if (allSatisfy!(isValue, Shapes))
 {
@@ -201,6 +204,58 @@ struct TypedBuilder
         auto node = new CosNode();
         node.inputs = [input.node];
         return TypedNode!(T, Shapes)(node, input.dims);
+    }
+    
+    // Reduce operations - reduce along an axis, removing that dimension
+    
+    auto sum(size_t axis, T, Shapes...)(TypedNode!(T, Shapes) input)
+    {
+        static assert(axis < Shapes.length, "Axis out of bounds");
+        
+        auto node = new SumNode(axis);
+        node.inputs = [input.node];
+        
+        // Build output dimensions: remove axis dimension
+        size_t[Shapes.length - 1] outputDims;
+        size_t outIdx = 0;
+        foreach (i; 0 .. Shapes.length)
+        {
+            if (i != axis)
+            {
+                outputDims[outIdx] = input.dims[i];
+                outIdx++;
+            }
+        }
+        
+        // Build output shape type: remove axis dimension
+        alias OutputShapes = RemoveAt!(axis, Shapes);
+        
+        return TypedNode!(T, OutputShapes)(node, outputDims);
+    }
+    
+    auto max(size_t axis, T, Shapes...)(TypedNode!(T, Shapes) input)
+    {
+        static assert(axis < Shapes.length, "Axis out of bounds");
+        
+        auto node = new MaxNode(axis);
+        node.inputs = [input.node];
+        
+        // Build output dimensions: remove axis dimension
+        size_t[Shapes.length - 1] outputDims;
+        size_t outIdx = 0;
+        foreach (i; 0 .. Shapes.length)
+        {
+            if (i != axis)
+            {
+                outputDims[outIdx] = input.dims[i];
+                outIdx++;
+            }
+        }
+        
+        // Build output shape type: remove axis dimension
+        alias OutputShapes = RemoveAt!(axis, Shapes);
+        
+        return TypedNode!(T, OutputShapes)(node, outputDims);
     }
     
     // Matrix multiplication - build graph node
@@ -442,4 +497,62 @@ unittest
     
     // Expected: [[1,2,3,10], [4,5,6,20]]
     resultData.should.equal([1.0f, 2.0f, 3.0f, 10.0f, 4.0f, 5.0f, 6.0f, 20.0f]);
+}
+
+@("TypedBuilder sum operation")
+unittest
+{
+    import evaluator : Evaluator;
+    import dshould;
+    
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
+    
+    // Sum along axis 0: <2, 3> -> <3>
+    enum v2 = value(2);
+    enum v3 = value(3);
+    
+    auto a = builder.parameter!(float, v2, v3)([2, 3], false);
+    builder.upload(a, [1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f]);
+    
+    // Sum along axis 0 (rows)
+    auto result = builder.sum!0(a);
+    
+    // Execute
+    auto eval = new Evaluator(backend, result.node);
+    auto output = eval.materialize();
+    
+    auto resultData = cast(float[])backend.download(output.buffer, 3 * float.sizeof);
+    
+    // Expected: [1+4, 2+5, 3+6] = [5, 7, 9]
+    resultData.should.equal([5.0f, 7.0f, 9.0f]);
+}
+
+@("TypedBuilder max operation")
+unittest
+{
+    import evaluator : Evaluator;
+    import dshould;
+    
+    auto backend = new CPUBackend();
+    auto builder = TypedBuilder(backend);
+    
+    // Max along axis 1: <2, 3> -> <2>
+    enum v2 = value(2);
+    enum v3 = value(3);
+    
+    auto a = builder.parameter!(float, v2, v3)([2, 3], false);
+    builder.upload(a, [1.0f, 5.0f, 3.0f, 4.0f, 2.0f, 6.0f]);
+    
+    // Max along axis 1 (columns)
+    auto result = builder.max!1(a);
+    
+    // Execute
+    auto eval = new Evaluator(backend, result.node);
+    auto output = eval.materialize();
+    
+    auto resultData = cast(float[])backend.download(output.buffer, 2 * float.sizeof);
+    
+    // Expected: [max(1,5,3), max(4,2,6)] = [5, 6]
+    resultData.should.equal([5.0f, 6.0f]);
 }
