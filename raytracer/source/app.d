@@ -12,6 +12,7 @@ import std.parallelism : parallel;
 import std.range : iota;
 import std.datetime.stopwatch : StopWatch, AutoStart;
 import core.time : Duration;
+import core.thread : Thread;
 
 // Import C headers via ImportC
 import glfw;
@@ -95,6 +96,67 @@ extern(C) void keyCallback(GLFWwindow* window, int key, int scancode, int action
         g_useMLPRendering = !g_useMLPRendering;
         import core.stdc.stdio : printf;
         printf("Rendering mode: %s\n", g_useMLPRendering ? "MLP".ptr : "Ground Truth".ptr);
+    }
+}
+
+/**
+ * Training thread - runs MLP training in parallel with rendering.
+ * Uses a shared OpenGL context so weight buffers are directly accessible.
+ * No synchronization needed - rendering reads weights, training writes them.
+ * Worst case: a frame sees partially-updated weights (free regularization!).
+ */
+class TrainingThread : Thread {
+    private GLFWwindow* trainingWindow;
+    private Scene scene;
+    private WindowState state;
+    private TwoStageMLP mlp;
+    private bool running = true;
+    
+    this(GLFWwindow* mainWindow, Scene scene, WindowState state, TwoStageMLP mlp) {
+        this.scene = scene;
+        this.state = state;
+        this.mlp = mlp;
+        
+        // Create hidden window with shared GL context
+        // The shared context allows both threads to access the same buffer objects
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        this.trainingWindow = glfwCreateWindow(1, 1, "Training Context", null, mainWindow);
+        glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);  // Reset for future windows
+        
+        if (this.trainingWindow is null) {
+            throw new Exception("Failed to create shared GL context for training thread");
+        }
+        
+        super(&run);
+    }
+    
+    void stop() {
+        running = false;
+    }
+    
+    void cleanup() {
+        if (trainingWindow !is null) {
+            glfwDestroyWindow(trainingWindow);
+            trainingWindow = null;
+        }
+    }
+    
+    private void run() {
+        // Make shared context current on this thread
+        glfwMakeContextCurrent(trainingWindow);
+        
+        writeln("Training thread started (async)");
+        
+        while (running) {
+            // Sample hit points using current camera position
+            // Camera may be slightly stale - that's fine, adds variety to training
+            float[] trainPos, trainTargets;
+            TrainingSampler.sampleHitPoints(scene, state.camera, 2048, trainPos, trainTargets);
+            mlp.train(trainPos, trainTargets, 2048);
+        }
+        
+        glfwMakeContextCurrent(null);
+        writeln("Training thread stopped");
     }
 }
 
@@ -870,6 +932,11 @@ void main()
     auto backend = new GLBackend(useExistingContext: true);
     auto twoStageMLP = new TwoStageMLP(backend);
     
+    // Start training on a separate thread with shared GL context
+    // Training runs continuously, rendering reads weights without sync
+    auto trainingThread = new TrainingThread(window, scene, state, twoStageMLP);
+    trainingThread.start();
+    
     // Compile fragment shader pipeline
     writeln("Compiling fragment shader pipeline...");
     writeln("\n=== COARSE COMPUTE SHADER ===");
@@ -926,7 +993,7 @@ void main()
     
     writeln("Controls: Left Click to capture mouse, WASD to move, Space/Shift for up/down, ESC to exit");
     writeln("Press T to toggle between ground truth and MLP rendering");
-    writeln("Training MLP on camera view each frame...");
+    writeln("Training runs asynchronously on a separate thread");
     
     // Main loop
     while (!glfwWindowShouldClose(window)) {
@@ -965,11 +1032,7 @@ void main()
         
         glViewport(0, 0, width, height);
         
-        // Train two-stage MLP on hit point colors from current view
-        // Note: Training is independent of window size for stability
-        float[] trainPos, trainTargets;
-        TrainingSampler.sampleHitPoints(scene, state.camera, 2048, trainPos, trainTargets);
-        twoStageMLP.train(trainPos, trainTargets, 2048);
+        // Training happens on separate thread - just render here!
         
         // Clear screen before rendering
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -1010,6 +1073,11 @@ void main()
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
+    
+    // Stop training thread
+    trainingThread.stop();
+    trainingThread.join();
+    trainingThread.cleanup();
     
     // Cleanup
     glDeleteTextures(1, &texture);
