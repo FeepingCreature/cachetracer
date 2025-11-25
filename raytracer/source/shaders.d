@@ -135,7 +135,7 @@ uniform sampler2D stateTexture2;  // channels 4-7
 // Hit positions from CPU raymarching (RGB32F = xyz position)
 uniform sampler2D hitPosTexture;
 
-// Fine MLP weights (44 → 64 → 64 → 3)
+// Fine MLP weights (44 → 32 → 32 → 3)
 layout(std430, binding = 6) readonly buffer FineW1 { float data[]; } fine_w1;
 layout(std430, binding = 7) readonly buffer FineB1 { float data[]; } fine_b1;
 layout(std430, binding = 8) readonly buffer FineW2 { float data[]; } fine_w2;
@@ -177,34 +177,34 @@ void positionalEncoding(vec3 pos, out float encoded[36]) {
     }
 }
 
-// Fine MLP: [state(8) + pos_enc(36)] = 44 → 64 → 64 → 3
+// Fine MLP: [state(8) + pos_enc(36)] = 44 → 32 → 32 → 3
 vec3 fineMLP(float inputs[44]) {
-    float h1[64];
-    float h2[64];
+    float h1[32];
+    float h2[32];
     
-    // Layer 1: 44 → 64
-    for (int i = 0; i < 64; i++) {
+    // Layer 1: 44 → 32
+    for (int i = 0; i < 32; i++) {
         float sum = fine_b1.data[i];
         for (int j = 0; j < 44; j++) {
-            sum += inputs[j] * fine_w1.data[j * 64 + i];
+            sum += inputs[j] * fine_w1.data[j * 32 + i];
         }
         h1[i] = max(0.0, sum);  // ReLU
     }
     
-    // Layer 2: 64 → 64
-    for (int i = 0; i < 64; i++) {
+    // Layer 2: 32 → 32
+    for (int i = 0; i < 32; i++) {
         float sum = fine_b2.data[i];
-        for (int j = 0; j < 64; j++) {
-            sum += h1[j] * fine_w2.data[j * 64 + i];
+        for (int j = 0; j < 32; j++) {
+            sum += h1[j] * fine_w2.data[j * 32 + i];
         }
         h2[i] = max(0.0, sum);  // ReLU
     }
     
-    // Layer 3: 64 → 3
+    // Layer 3: 32 → 3
     float result[3];
     for (int i = 0; i < 3; i++) {
         float sum = fine_b3.data[i];
-        for (int j = 0; j < 64; j++) {
+        for (int j = 0; j < 32; j++) {
             sum += h2[j] * fine_w3.data[j * 3 + i];
         }
         result[i] = sum;
