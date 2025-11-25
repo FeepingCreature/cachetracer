@@ -308,6 +308,11 @@ void renderFrameFragmentShader(
     // Draw fullscreen quad
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    
+    // Unbind SSBOs to prevent state leakage to training pass
+    foreach (i; 0 .. 10) {
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
+    }
 }
 
 /**
@@ -947,6 +952,13 @@ void main()
         // Get window size
         int width, height;
         glfwGetFramebufferSize(window, &width, &height);
+        
+        // Skip frame if window is minimized or has zero size
+        if (width <= 0 || height <= 0) {
+            glfwPollEvents();
+            continue;
+        }
+        
         glViewport(0, 0, width, height);
         
         // Train two-stage MLP on hit point colors from current view
