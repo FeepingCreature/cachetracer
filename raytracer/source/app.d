@@ -252,6 +252,8 @@ void renderFrameFragmentShader(
     GLuint fineB1 = glBackend.getGLHandle(mlp.fine_b1.node.data.buffer);
     GLuint fineW2 = glBackend.getGLHandle(mlp.fine_w2.node.data.buffer);
     GLuint fineB2 = glBackend.getGLHandle(mlp.fine_b2.node.data.buffer);
+    GLuint fineW3 = glBackend.getGLHandle(mlp.fine_w3.node.data.buffer);
+    GLuint fineB3 = glBackend.getGLHandle(mlp.fine_b3.node.data.buffer);
     
     // === COARSE PASS: Compute shader reads hit positions, runs MLP, outputs state ===
     
@@ -304,13 +306,15 @@ void renderFrameFragmentShader(
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, fineB1);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, fineW2);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, fineB2);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, fineW3);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, fineB3);
     
     // Draw fullscreen quad
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     
     // Unbind SSBOs to prevent state leakage to training pass
-    foreach (i; 0 .. 10) {
+    foreach (i; 0 .. 12) {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
     }
 }

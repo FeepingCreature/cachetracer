@@ -46,15 +46,17 @@ class TwoStageMLP {
     typeof(builder.parameter!(float, v128, v8)([128, stateSize], true)) coarse_w3;
     typeof(builder.parameter!(float, v8)([stateSize], true)) coarse_b3;
     
-    // Fine network: (8 state + 36 pos enc) = 44 -> 32 -> 3 (rgb)
+    // Fine network: (8 state + 36 pos enc) = 44 -> 64 -> 64 -> 3 (rgb)
     enum v44 = value(stateSize + posEncSize);  // 44
-    enum v32 = value(32);
+    enum v64 = value(64);
     enum v3 = value(3);
     
-    typeof(builder.parameter!(float, v44, v32)([44, 32], true)) fine_w1;
-    typeof(builder.parameter!(float, v32)([32], true)) fine_b1;
-    typeof(builder.parameter!(float, v32, v3)([32, 3], true)) fine_w2;
-    typeof(builder.parameter!(float, v3)([3], true)) fine_b2;
+    typeof(builder.parameter!(float, v44, v64)([44, 64], true)) fine_w1;
+    typeof(builder.parameter!(float, v64)([64], true)) fine_b1;
+    typeof(builder.parameter!(float, v64, v64)([64, 64], true)) fine_w2;
+    typeof(builder.parameter!(float, v64)([64], true)) fine_b2;
+    typeof(builder.parameter!(float, v64, v3)([64, 3], true)) fine_w3;
+    typeof(builder.parameter!(float, v3)([3], true)) fine_b3;
     
     SGD optimizer;
     
@@ -71,10 +73,12 @@ class TwoStageMLP {
         coarse_b3 = builder.parameter!(float, v8)([stateSize], true);
         
         // Initialize fine parameters
-        fine_w1 = builder.parameter!(float, v44, v32)([44, 32], true);
-        fine_b1 = builder.parameter!(float, v32)([32], true);
-        fine_w2 = builder.parameter!(float, v32, v3)([32, 3], true);
-        fine_b2 = builder.parameter!(float, v3)([3], true);
+        fine_w1 = builder.parameter!(float, v44, v64)([44, 64], true);
+        fine_b1 = builder.parameter!(float, v64)([64], true);
+        fine_w2 = builder.parameter!(float, v64, v64)([64, 64], true);
+        fine_b2 = builder.parameter!(float, v64)([64], true);
+        fine_w3 = builder.parameter!(float, v64, v3)([64, 3], true);
+        fine_b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
         optimizer = new SGD(backend, 0.001f);
@@ -98,10 +102,12 @@ class TwoStageMLP {
         builder.upload(coarse_b3, genWeights(stateSize));
         
         // Fine stage
-        builder.upload(fine_w1, genWeights(44 * 32));
-        builder.upload(fine_b1, genWeights(32));
-        builder.upload(fine_w2, genWeights(32 * 3));
-        builder.upload(fine_b2, genWeights(3));
+        builder.upload(fine_w1, genWeights(44 * 64));
+        builder.upload(fine_b1, genWeights(64));
+        builder.upload(fine_w2, genWeights(64 * 64));
+        builder.upload(fine_b2, genWeights(64));
+        builder.upload(fine_w3, genWeights(64 * 3));
+        builder.upload(fine_b3, genWeights(3));
     }
     
     /**
@@ -236,9 +242,14 @@ class TwoStageMLP {
         auto h1b = builder.add(h1, b1_broadcast);
         auto a1 = builder.relu(h1b);
         
-        auto output = builder.matmul(a1, fine_w2);
+        auto h2 = builder.matmul(a1, fine_w2);
         auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b2, batchSize);
-        auto outputBias = builder.add(output, b2_broadcast);
+        auto h2b = builder.add(h2, b2_broadcast);
+        auto a2 = builder.relu(h2b);
+        
+        auto output = builder.matmul(a2, fine_w3);
+        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b3, batchSize);
+        auto outputBias = builder.add(output, b3_broadcast);
         
         return builder.sigmoid(outputBias);
     }
@@ -326,7 +337,7 @@ class TwoStageMLP {
         
         auto params = [
             coarse_w1.node, coarse_b1.node, coarse_w2.node, coarse_b2.node, coarse_w3.node, coarse_b3.node,
-            fine_w1.node, fine_b1.node, fine_w2.node, fine_b2.node
+            fine_w1.node, fine_b1.node, fine_w2.node, fine_b2.node, fine_w3.node, fine_b3.node
         ];
         optimizer.step(params);
         optimizer.zeroGrad(params);
@@ -405,10 +416,12 @@ class TwoStageMLP {
      */
     auto getFineWeights() {
         struct FineWeights {
-            float[] w1;  // 44x32
-            float[] b1;  // 32
-            float[] w2;  // 32x3
-            float[] b2;  // 3
+            float[] w1;  // 44x64
+            float[] b1;  // 64
+            float[] w2;  // 64x64
+            float[] b2;  // 64
+            float[] w3;  // 64x3
+            float[] b3;  // 3
         }
         
         FineWeights weights;
@@ -416,6 +429,8 @@ class TwoStageMLP {
         weights.b1 = builder.download(fine_b1);
         weights.w2 = builder.download(fine_w2);
         weights.b2 = builder.download(fine_b2);
+        weights.w3 = builder.download(fine_w3);
+        weights.b3 = builder.download(fine_b3);
         return weights;
     }
 }
