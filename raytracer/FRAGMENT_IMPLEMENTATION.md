@@ -129,39 +129,51 @@ void positionalEncoding(vec3 pos, out float encoded[36]) {
 }
 ```
 
-### Step 4: Raymarch in Fragment Shader
+### Step 4: Read Hit Positions from CPU Raymarching
+
+**IMPORTANT DESIGN DECISION:** Raymarching is done on CPU, not in shaders!
+
+**Why CPU raymarching?**
+- Enables sophisticated algorithms (recursive cone tracing, path tracing)
+- Full D language features available (no shader constraints)
+- Easier debugging and experimentation
+- GPU focuses on what it's good at: MLP evaluation
+
+See [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) for full rationale.
+
+**Implementation:**
 
 ```glsl
-vec3 raymarchFragment(vec2 uv) {
-    // Convert UV to ray direction
-    float u = uv.x * 2.0 - 1.0;
-    float v = uv.y * 2.0 - 1.0;
-    u *= aspectRatio;
-    v = -v;
+// CPU uploads hit positions to texture (full resolution)
+uniform sampler2D hitPosTexture;  // RGB32F (xyz position per pixel)
+
+void main() {
+    // Read hit position from CPU-raymarched texture
+    vec3 hitPos = texture(hitPosTexture, TexCoord).xyz;
     
-    vec3 rd = normalize(cameraForward + cameraRight * (u * fovScale) + cameraUp * (v * fovScale));
-    vec3 ro = cameraPos;
-    
-    // Simple raymarch (sphere tracing)
-    float t = 0.0;
-    for (int i = 0; i < 100; i++) {
-        vec3 p = ro + rd * t;
-        float d = sceneSDF(p);  // TODO: implement or pass from coarse pass
-        
-        if (d < 0.001) return p;  // Hit
-        if (t > 100.0) break;     // Max distance
-        
-        t += d;
+    // ... rest of shader uses hitPos ...
+}
+```
+
+**CPU side:**
+
+```d
+// Raymarch all pixels on CPU
+float[] hitPositions = new float[width * height * 3];
+foreach (y; 0 .. height) {
+    foreach (x; 0 .. width) {
+        Vec3 hitPos = raymarchPixel(scene, camera, x, y);  // CPU algorithm
+        int idx = (y * width + x) * 3;
+        hitPositions[idx + 0] = hitPos.x;
+        hitPositions[idx + 1] = hitPos.y;
+        hitPositions[idx + 2] = hitPos.z;
     }
-    
-    // Miss - return far point (sky)
-    return ro + rd * 100.0;
 }
 
-float sceneSDF(vec3 p) {
-    // Simple plane for now
-    return p.y - 0.0;  // ground at y=0
-}
+// Upload to GPU texture
+glBindTexture(GL_TEXTURE_2D, hitPosTexture);
+glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, width, height, 
+             0, GL_RGB, GL_FLOAT, hitPositions.ptr);
 ```
 
 ### Step 5: Inline MLP Forward Pass
@@ -240,6 +252,10 @@ Training Loop (async thread):
   Upload new weights to uniforms
   
 Render Loop (main thread):
+  CPU: Raymarch all pixels → hit positions
+  ↓
+  Upload hit positions to texture
+  ↓
   Update camera uniforms
   ↓
   Dispatch coarse compute shader (64×64)
@@ -249,12 +265,14 @@ Render Loop (main thread):
   Draw fullscreen quad with fragment shader
   ↓
   Fragment shader per pixel:
-    - Sample state (nearest)
-    - Raymarch to hitPos
-    - Pos encode
-    - MLP forward
+    - Sample state (nearest from coarse tile)
+    - Read hit position (from CPU raymarch texture)
+    - Pos encode at exact hit position
+    - MLP forward: [state, posEnc] → RGB
     - Output RGB
 ```
+
+**Key insight:** CPU computes geometry (ray hits), GPU computes appearance (learned colors).
 
 ## Performance Expectations
 
@@ -265,16 +283,30 @@ Render Loop (main thread):
 
 **Target**: 60+ FPS at 1080p with simple scenes
 
-## Next Steps
+## Implementation Status
 
 1. ✅ Create this document
-2. Write compute shader for coarse pass (outputs to texture)
-3. Write fragment shader with inline MLP
-4. Update `app.d` to use new pipeline:
-   - Upload weights as uniforms
-   - Run coarse compute shader
-   - Draw fullscreen quad with fragment shader
-5. Profile and optimize
+2. ✅ Write compute shader for coarse pass (reads CPU hit positions, outputs state vectors)
+3. ✅ Write fragment shader with inline MLP
+4. ✅ Update `app.d` to use new pipeline:
+   - ✅ CPU raymarching generates hit positions
+   - ✅ Upload hit positions to texture
+   - ✅ Coarse compute shader reads hit positions, runs MLP
+   - ✅ Fine fragment shader reads state + hit positions, runs MLP
+5. 🚧 Profile and optimize (next step!)
+
+**Current Pipeline:**
+```
+CPU: Raymarch (any algorithm!) → hit positions texture
+  ↓
+GPU Coarse: Read hit pos, run MLP → state vectors (64×64)
+  ↓
+GPU Fine: Read state + hit pos, run MLP → RGB (full res)
+  ↓
+Display
+```
+
+**Key Achievement:** Zero GPU→CPU transfers for rendering! CPU raymarching result goes straight to GPU texture, MLP runs entirely on GPU, output goes directly to screen.
 
 ## Potential Optimizations
 

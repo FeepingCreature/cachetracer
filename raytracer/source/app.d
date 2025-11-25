@@ -26,6 +26,7 @@ import backend;
 import glbackend;
 import builder;
 import gl;
+import shaders;
 
 // Window state (replaces __gshared globals)
 class WindowState {
@@ -159,11 +160,160 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
 }
 
 /**
- * Two-stage rendering: coarse MLP at low res, fine shader per-pixel
+ * Fragment shader rendering: CPU raymarch → Coarse compute shader → Fine fragment shader
+ * 
+ * Pipeline:
+ * 1. CPU: Sophisticated raymarching (POVRay-style) → hit positions
+ * 2. GPU Coarse: Read hit positions, run coarse MLP → state vectors (64x64)
+ * 3. GPU Fine: Sample state + exact hit position, run fine MLP → RGB per pixel
+ */
+void renderFrameFragmentShader(
+    TwoStageMLP mlp,
+    Scene scene,
+    Camera camera,
+    int width, int height,
+    GLuint coarseProgram,
+    GLuint fineProgram,
+    GLuint stateTexture1, GLuint stateTexture2,
+    GLuint hitPosTexture,
+    GLuint vao
+) {
+    auto glBackend = cast(GLBackend)mlp.backend;
+    assert(glBackend !is null);
+    
+    // === CPU RAYMARCHING: The sophisticated part happens here! ===
+    
+    // Camera setup for raymarching
+    import std.math : PI, cos, sin, tan;
+    float yawRad = camera.yaw * PI / 180.0f;
+    float pitchRad = camera.pitch * PI / 180.0f;
+    
+    Vec3 forward = Vec3(
+        cos(pitchRad) * cos(yawRad),
+        sin(pitchRad),
+        cos(pitchRad) * sin(yawRad)
+    );
+    
+    Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
+    Vec3 up = right.cross(forward);
+    Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
+    
+    float fov = 90.0f;
+    float fovScale = tan(fov * PI / 180.0f / 2.0f);
+    float aspectRatio = cast(float)width / cast(float)height;
+    
+    // Raymarch ALL pixels on CPU (this is where the magic happens!)
+    // In the future, this can be cone tracing, path tracing, etc.
+    float[] hitPositions = new float[width * height * 3];
+    
+    foreach (y; 0 .. height) {
+        foreach (x; 0 .. width) {
+            float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
+            float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
+            u *= aspectRatio;
+            v = -v;
+            
+            Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
+            
+            // CPU raymarch - can use any algorithm we want!
+            float t = raymarch(scene, ro, rd);
+            
+            int idx = (y * width + x) * 3;
+            if (t > 0.0f) {
+                Vec3 hitPos = ro + rd * t;
+                hitPositions[idx + 0] = hitPos.x;
+                hitPositions[idx + 1] = hitPos.y;
+                hitPositions[idx + 2] = hitPos.z;
+            } else {
+                // Sky - far point
+                Vec3 farPos = ro + rd * 100.0f;
+                hitPositions[idx + 0] = farPos.x;
+                hitPositions[idx + 1] = farPos.y;
+                hitPositions[idx + 2] = farPos.z;
+            }
+        }
+    }
+    
+    // Upload hit positions to GPU texture
+    glBindTexture(GL_TEXTURE_2D, hitPosTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, width, height, 0, GL_RGB, GL_FLOAT, hitPositions.ptr);
+    
+    // Get MLP weight buffer handles
+    GLuint coarseW1 = glBackend.getGLHandle(mlp.coarse_w1.node.data.buffer);
+    GLuint coarseB1 = glBackend.getGLHandle(mlp.coarse_b1.node.data.buffer);
+    GLuint coarseW2 = glBackend.getGLHandle(mlp.coarse_w2.node.data.buffer);
+    GLuint coarseB2 = glBackend.getGLHandle(mlp.coarse_b2.node.data.buffer);
+    GLuint coarseW3 = glBackend.getGLHandle(mlp.coarse_w3.node.data.buffer);
+    GLuint coarseB3 = glBackend.getGLHandle(mlp.coarse_b3.node.data.buffer);
+    
+    GLuint fineW1 = glBackend.getGLHandle(mlp.fine_w1.node.data.buffer);
+    GLuint fineB1 = glBackend.getGLHandle(mlp.fine_b1.node.data.buffer);
+    GLuint fineW2 = glBackend.getGLHandle(mlp.fine_w2.node.data.buffer);
+    GLuint fineB2 = glBackend.getGLHandle(mlp.fine_b2.node.data.buffer);
+    
+    // === COARSE PASS: Compute shader reads hit positions, runs MLP, outputs state ===
+    
+    glUseProgram(coarseProgram);
+    
+    // Bind hit position texture as input (CPU raymarching result)
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, hitPosTexture);
+    glUniform1i(glGetUniformLocation(coarseProgram, "hitPosTexture"), 0);
+    
+    // Bind state textures as image outputs
+    glBindImageTexture(0, stateTexture1, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+    glBindImageTexture(1, stateTexture2, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+    
+    // Bind MLP weight SSBOs
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, coarseW1);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, coarseB1);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, coarseW2);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, coarseB2);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, coarseW3);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, coarseB3);
+    
+    // Dispatch compute shader (64x64 / 8x8 = 8x8 workgroups)
+    enum coarseRes = 64;
+    glDispatchCompute(coarseRes / 8, coarseRes / 8, 1);
+    
+    // Wait for compute shader to finish
+    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    
+    // === FINE PASS: Fragment shader reads state + hit pos, runs MLP, outputs RGB ===
+    
+    glUseProgram(fineProgram);
+    
+    // Bind state textures as samplers (use NEAREST filtering!)
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, stateTexture1);
+    glUniform1i(glGetUniformLocation(fineProgram, "stateTexture1"), 0);
+    
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, stateTexture2);
+    glUniform1i(glGetUniformLocation(fineProgram, "stateTexture2"), 1);
+    
+    // Bind hit position texture (CPU raymarching result)
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, hitPosTexture);
+    glUniform1i(glGetUniformLocation(fineProgram, "hitPosTexture"), 2);
+    
+    // Bind fine MLP weight SSBOs
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, fineW1);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, fineB1);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, fineW2);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, fineB2);
+    
+    // Draw fullscreen quad
+    glBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+}
+
+/**
+ * OLD Two-stage rendering: coarse MLP at low res, fine shader per-pixel
  * Stage 1: CPU raymarches at low res, MLP outputs state vectors
  * Stage 2: TODO - fragment shader with inline fine MLP
  */
-void renderFrameTwoStage(TwoStageMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels, GLuint texture) {
+void renderFrameTwoStageOld(TwoStageMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels, GLuint texture) {
     // For now, just render coarse tiles as a proof of concept
     // TODO: Next step is to add fragment shader with fine MLP
     
@@ -530,6 +680,71 @@ GLuint createShaderProgram(const(char)* vertexSource, const(char)* fragmentSourc
     return program;
 }
 
+GLuint createComputeProgram(const(char)* computeSource) {
+    GLuint computeShader = compileShader(GL_COMPUTE_SHADER, computeSource);
+    
+    GLuint program = glCreateProgram();
+    glAttachShader(program, computeShader);
+    glLinkProgram(program);
+    
+    GLint success;
+    glGetProgramiv(program, GL_LINK_STATUS, &success);
+    if (!success) {
+        char[512] infoLog;
+        glGetProgramInfoLog(program, 512, null, infoLog.ptr);
+        writeln("Compute program linking failed: ", infoLog);
+        exit(1);
+    }
+    
+    glDeleteShader(computeShader);
+    
+    return program;
+}
+
+/**
+ * Upload camera uniforms to shader
+ */
+void uploadCameraUniforms(GLuint program, Camera camera, int width, int height) {
+    import std.math : PI, cos, sin, tan;
+    
+    float yawRad = camera.yaw * PI / 180.0f;
+    float pitchRad = camera.pitch * PI / 180.0f;
+    
+    Vec3 forward = Vec3(
+        cos(pitchRad) * cos(yawRad),
+        sin(pitchRad),
+        cos(pitchRad) * sin(yawRad)
+    );
+    
+    Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
+    Vec3 up = right.cross(forward);
+    
+    float fov = 90.0f;
+    float fovScale = tan(fov * PI / 180.0f / 2.0f);
+    float aspectRatio = cast(float)width / cast(float)height;
+    
+    glUseProgram(program);
+    
+    GLint loc;
+    loc = glGetUniformLocation(program, "cameraPos");
+    glUniform3f(loc, camera.position[0], camera.position[1], camera.position[2]);
+    
+    loc = glGetUniformLocation(program, "cameraForward");
+    glUniform3f(loc, forward.x, forward.y, forward.z);
+    
+    loc = glGetUniformLocation(program, "cameraRight");
+    glUniform3f(loc, right.x, right.y, right.z);
+    
+    loc = glGetUniformLocation(program, "cameraUp");
+    glUniform3f(loc, up.x, up.y, up.z);
+    
+    loc = glGetUniformLocation(program, "fovScale");
+    glUniform1f(loc, fovScale);
+    
+    loc = glGetUniformLocation(program, "aspectRatio");
+    glUniform1f(loc, aspectRatio);
+}
+
 void main()
 {
     writeln("CPU Raytracer starting...");
@@ -643,6 +858,59 @@ void main()
     writeln("Initializing two-stage neural network...");
     auto backend = new GLBackend(useExistingContext: true);
     auto twoStageMLP = new TwoStageMLP(backend);
+    
+    // Compile fragment shader pipeline
+    writeln("Compiling fragment shader pipeline...");
+    writeln("\n=== COARSE COMPUTE SHADER ===");
+    writeln(coarseComputeShader);
+    writeln("=== END COARSE COMPUTE SHADER ===\n");
+    
+    GLuint coarseComputeProgram = createComputeProgram(coarseComputeShader.toStringz);
+    
+    writeln("\n=== FULLSCREEN VERTEX SHADER ===");
+    writeln(fullscreenVertexShader);
+    writeln("=== END FULLSCREEN VERTEX SHADER ===\n");
+    
+    writeln("\n=== FINE FRAGMENT SHADER ===");
+    writeln(fineFragmentShader);
+    writeln("=== END FINE FRAGMENT SHADER ===\n");
+    
+    GLuint fineFragmentProgram = createShaderProgram(
+        fullscreenVertexShader.toStringz,
+        fineFragmentShader.toStringz
+    );
+    
+    // Create state textures (2 RGBA32F = 8 channels at 64x64 coarse resolution)
+    enum coarseRes = 64;
+    GLuint stateTexture1, stateTexture2;
+    glGenTextures(1, &stateTexture1);
+    glGenTextures(1, &stateTexture2);
+    
+    glBindTexture(GL_TEXTURE_2D, stateTexture1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, coarseRes, coarseRes, 0, GL_RGBA, GL_FLOAT, null);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);  // CRITICAL: No interpolation!
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    
+    glBindTexture(GL_TEXTURE_2D, stateTexture2);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, coarseRes, coarseRes, 0, GL_RGBA, GL_FLOAT, null);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    
+    // Create hit position texture (RGB32F = xyz, full resolution)
+    // This stores the result of CPU raymarching - the "cached geometry"
+    GLuint hitPosTexture;
+    glGenTextures(1, &hitPosTexture);
+    glBindTexture(GL_TEXTURE_2D, hitPosTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // Note: Storage allocated in render loop (size can change)
+    
     bool useMLPRendering = false;  // Start with ground truth
     
     writeln("Controls: Left Click to capture mouse, WASD to move, Space/Shift for up/down, ESC to exit");
@@ -687,8 +955,18 @@ void main()
         // Render (use global flag for mode selection)
         useMLPRendering = g_useMLPRendering;
         if (useMLPRendering) {
-            // MLP path: renders directly to GPU texture (no CPU pixel buffer needed)
-            renderFrameTwoStage(twoStageMLP, scene, state.camera, width, height, [], texture);
+            // Fragment shader pipeline: CPU raymarch → GPU MLP
+            renderFrameFragmentShader(
+                twoStageMLP,
+                scene,  // Pass scene for CPU raymarching
+                state.camera,
+                width, height,
+                coarseComputeProgram,
+                fineFragmentProgram,
+                stateTexture1, stateTexture2,
+                hitPosTexture,
+                VAO
+            );
         } else {
             // Ground truth path: uses CPU pixel buffer
             ubyte[] pixels = new ubyte[width * height * 3];
@@ -714,9 +992,14 @@ void main()
     
     // Cleanup
     glDeleteTextures(1, &texture);
+    glDeleteTextures(1, &stateTexture1);
+    glDeleteTextures(1, &stateTexture2);
+    glDeleteTextures(1, &hitPosTexture);
     glDeleteVertexArrays(1, &VAO);
     glDeleteBuffers(1, &VBO);
     glDeleteProgram(shaderProgram);
+    glDeleteProgram(coarseComputeProgram);
+    glDeleteProgram(fineFragmentProgram);
     
     glfwDestroyWindow(window);
     glfwTerminate();
