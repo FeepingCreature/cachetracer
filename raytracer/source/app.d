@@ -952,10 +952,15 @@ void main()
         TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 2048, trainPos, trainTargets);
         twoStageMLP.train(trainPos, trainTargets, 2048);
         
+        // Clear screen before rendering
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        
         // Render (use global flag for mode selection)
         useMLPRendering = g_useMLPRendering;
         if (useMLPRendering) {
             // Fragment shader pipeline: CPU raymarch → GPU MLP
+            // This draws directly to the screen
             renderFrameFragmentShader(
                 twoStageMLP,
                 scene,  // Pass scene for CPU raymarching
@@ -975,16 +980,13 @@ void main()
             // Upload to texture
             glBindTexture(GL_TEXTURE_2D, texture);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, pixels.ptr);
+            
+            // Draw the texture to screen
+            glUseProgram(shaderProgram);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glBindVertexArray(VAO);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
         }
-        
-        // Clear and draw
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        
-        glUseProgram(shaderProgram);
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glBindVertexArray(VAO);
-        glDrawArrays(GL_TRIANGLES, 0, 6);
         
         glfwSwapBuffers(window);
         glfwPollEvents();
