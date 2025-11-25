@@ -950,8 +950,9 @@ void main()
         glViewport(0, 0, width, height);
         
         // Train two-stage MLP on hit point colors from current view
+        // Note: Training is independent of window size for stability
         float[] trainPos, trainTargets;
-        TrainingSampler.sampleHitPoints(scene, state.camera, width, height, 2048, trainPos, trainTargets);
+        TrainingSampler.sampleHitPoints(scene, state.camera, 2048, trainPos, trainTargets);
         twoStageMLP.train(trainPos, trainTargets, 2048);
         
         // Clear screen before rendering

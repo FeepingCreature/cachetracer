@@ -694,7 +694,6 @@ struct TrainingSampler {
     static void sampleHitPoints(
         Scene groundTruth,
         Camera camera,
-        int width, int height,
         int numSamples,
         out float[] positions,
         out float[] targets
@@ -721,18 +720,14 @@ struct TrainingSampler {
         
         float fov = 90.0f;
         float fovScale = tan(fov * PI / 180.0f / 2.0f);
-        float aspectRatio = cast(float)width / cast(float)height;
+        
+        // Fixed aspect ratio for training (independent of window size)
+        float aspectRatio = 16.0f / 9.0f;
         
         foreach (i; 0 .. numSamples) {
-            // Random pixel in current view
-            int x = uniform(0, width);
-            int y = uniform(0, height);
-            
-            // Convert to NDC
-            float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
-            float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
-            u *= aspectRatio;
-            v = -v;
+            // Random point in normalized device coordinates [-1, 1]
+            float u = uniform(-1.0f, 1.0f) * aspectRatio;
+            float v = uniform(-1.0f, 1.0f);
             
             Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
             
