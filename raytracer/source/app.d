@@ -218,7 +218,9 @@ void renderFrameFragmentShader(
             // CPU raymarch - can use any algorithm we want!
             float t = raymarch(scene, ro, rd);
             
-            int idx = (y * width + x) * 3;
+            // Flip Y to match OpenGL texture coordinates (0,0 at bottom-left)
+            int flippedY = height - 1 - y;
+            int idx = (flippedY * width + x) * 3;
             if (t > 0.0f) {
                 Vec3 hitPos = ro + rd * t;
                 hitPositions[idx + 0] = hitPos.x;
