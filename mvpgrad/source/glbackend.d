@@ -574,110 +574,121 @@ class GLBackend : Backend
      */
     private string generateMaxShader(size_t rank, size_t axis)
     {
-        // Very similar to sum, but use max instead of sum
-        string dimUniforms = "";
-        foreach (i; 0 .. rank)
-        {
-            dimUniforms ~= format!"uniform uint in_dim%d;\n"(i);
-        }
+        const bool scalarOutput = rank <= 1;
         
-        string strideUniforms = "";
-        foreach (i; 0 .. rank - 1)
-        {
-            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
-        }
-        
-        string indexDecomp = "";
-        string outIndexCalc = "";
-        size_t outDim = 0;  // Declare outside block - needed later for maxLoop
-        const bool scalarOutput = rank - 1 == 0;
-        
-        if (scalarOutput)
-        {
-            // Scalar output: no index decomposition needed
-            indexDecomp = "    // Scalar output - no index decomposition needed\n";
-            outIndexCalc = "    uint out_idx = out_offset;\n";
-        }
-        else
-        {
-            indexDecomp = "    // Decompose output linear index\n";
-            indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
-            indexDecomp ~= "    uint temp = linear_idx;\n";
-            
-            outDim = 0;
+        // Loop over dimensions in reverse, skipping axis (for index decomposition)
+        auto forDecomp = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            size_t outDim = 0;
             foreach_reverse (i; 0 .. rank)
             {
                 if (i == axis) continue;
-                
-                if (outDim == rank - 2)
-                {
-                    indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
-                }
-                else
-                {
-                    indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
-                    indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
-                }
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "out_dim": val(outDim),
+                    "is_last": when(outDim == rank - 2),
+                    "not_last": when(outDim != rank - 2)
+                ]));
                 outDim++;
             }
-            
-            outIndexCalc = "    uint out_idx = out_offset";
-            outDim = 0;
+            return result.data;
+        };
+        
+        // Loop over dimensions for output index calc, skipping axis
+        auto forOutIdx = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            size_t outDim = 0;
             foreach (i; 0 .. rank)
             {
                 if (i == axis) continue;
-                outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "out_dim": val(outDim)
+                ]));
                 outDim++;
             }
-            outIndexCalc ~= ";\n";
-        }
+            return result.data;
+        };
         
-        string maxLoop = "    // Max over reduction axis\n";
-        maxLoop ~= "    float max_val = -1.0 / 0.0;  // -infinity\n";
-        maxLoop ~= "    for (uint k = 0; k < axis_size; k++) {\n";
-        maxLoop ~= "        uint in_idx = in_offset";
-        
-        outDim = 0;
-        foreach (i; 0 .. rank)
-        {
-            if (i == axis)
+        // Loop over dimensions for input index calc, with axis handling
+        auto forInIdx = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            size_t outDim = 0;
+            foreach (i; 0 .. rank)
             {
-                maxLoop ~= " + k * in_stride" ~ i.to!string;
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "is_axis": when(i == axis),
+                    "not_axis": when(i != axis),
+                    "out_dim": val(outDim)
+                ]));
+                if (i != axis) outDim++;
             }
-            else
-            {
-                maxLoop ~= format!" + out_indices[%d] * in_stride%d"(outDim, i);
-                outDim++;
-            }
-        }
-        maxLoop ~= ";\n";
-        maxLoop ~= "        max_val = max(max_val, in_buf.data[in_idx]);\n";
-        maxLoop ~= "    }\n";
+            return result.data;
+        };
         
-        return format!q{#version 430
-layout(local_size_x = 256) in;
+        // Loop for output size calculation (multiply all dims except axis)
+        auto forSize = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            foreach (i; 0 .. rank)
+            {
+                if (i == axis) continue;
+                result ~= processTemplate(content, cbs.merge(["i": val(i)]));
+            }
+            return result.data;
+        };
+        
+        return q{
+            #version 430
+            layout(local_size_x = 256) in;
 
-layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
+            layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+            layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
 
-uniform uint out_offset, in_offset;
-uniform uint axis_size;
-%s%s
-void main() {
-    uint linear_idx = gl_GlobalInvocationID.x;
-    uint total_output = 1;
-%s
-    if (linear_idx >= total_output) return;
+            uniform uint out_offset, in_offset;
+            uniform uint axis_size;
+            %{for_dims uniform uint in_dim%{i%};%}
+            %{for_out_dims uniform uint out_stride%{i%};%}
+            %{for_dims uniform uint in_stride%{i%};%}
 
-%s%s%s
-    out_buf.data[out_idx] = max_val;
-}}(dimUniforms, strideUniforms,
-   generateOutputSizeCalc(rank, axis),
-   indexDecomp, outIndexCalc, maxLoop);
+            void main() {
+                uint linear_idx = gl_GlobalInvocationID.x;
+                uint total_output = 1;
+                %{for_size total_output *= in_dim%{i%};%}
+
+                if (linear_idx >= total_output) return;
+
+                %{if_scalar // Scalar output - no index decomposition needed
+                uint out_idx = out_offset;%}
+                %{if_not_scalar // Decompose output linear index
+                uint out_indices[%{out_rank%}];
+                uint temp = linear_idx;
+                %{for_decomp %{is_last out_indices[%{out_dim%}] = temp;%}%{not_last out_indices[%{out_dim%}] = temp % in_dim%{i%};
+                temp /= in_dim%{i%};%}%}
+
+                // Calculate output buffer index
+                uint out_idx = out_offset%{for_out_idx  + out_indices[%{out_dim%}] * out_stride%{out_dim%}%};%}
+
+                // Max over reduction axis
+                float max_val = -1.0 / 0.0;  // -infinity
+                for (uint k = 0; k < axis_size; k++) {
+                    uint in_idx = in_offset%{for_in_idx %{is_axis  + k * in_stride%{i%}%}%{not_axis  + out_indices[%{out_dim%}] * in_stride%{i%}%}%};
+                    max_val = max(max_val, in_buf.data[in_idx]);
+                }
+
+                out_buf.data[out_idx] = max_val;
+            }
+        }.processTemplate([
+            "for_dims": loop("i", 0, rank),
+            "for_out_dims": loop("i", 0, rank > 0 ? rank - 1 : 0),
+            "for_decomp": forDecomp,
+            "for_out_idx": forOutIdx,
+            "for_in_idx": forInIdx,
+            "for_size": forSize,
+            "if_scalar": when(scalarOutput),
+            "if_not_scalar": when(!scalarOutput),
+            "out_rank": val(rank - 1),
+        ]).dedent;
     }
     
     /**
@@ -686,78 +697,72 @@ void main() {
      */
     private string generateBroadcastShader(size_t rank, size_t axis)
     {
-        string dimUniforms = "";
-        // Skip dim0 - not used in index calculation
-        foreach (i; 1 .. rank)
-        {
-            dimUniforms ~= format!"uniform uint out_dim%d;\n"(i);
-        }
-        
-        string strideUniforms = "";
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank - 1)  // Input has one fewer dimension
-        {
-            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
-        }
-        
-        // Decompose output linear index
-        string indexDecomp = "    // Decompose output linear index\n";
-        indexDecomp ~= "    uint out_indices[" ~ rank.to!string ~ "];\n";
-        indexDecomp ~= "    uint temp = linear_idx;\n";
-        
-        foreach_reverse (i; 0 .. rank)
-        {
-            if (i == 0)
+        // Loop over dimensions in reverse for index decomposition
+        auto forDecomp = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            foreach_reverse (i; 0 .. rank)
             {
-                // First dimension: remainder after dividing by all others
-                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(i);
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "is_first": when(i == 0),
+                    "not_first": when(i != 0)
+                ]));
             }
-            else
+            return result.data;
+        };
+        
+        // Loop for input index calc, skipping broadcast axis
+        auto forInIdx = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            size_t inDim = 0;
+            foreach (i; 0 .. rank)
             {
-                // Other dimensions: modulo then divide
-                indexDecomp ~= format!"    out_indices[%d] = temp %% out_dim%d;\n"(i, i);
-                indexDecomp ~= format!"    temp /= out_dim%d;\n"(i);
+                if (i == axis) continue;
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "in_dim": val(inDim)
+                ]));
+                inDim++;
             }
-        }
+            return result.data;
+        };
         
-        // Calculate output index
-        string outIndexCalc = "    uint out_idx = out_offset";
-        foreach (i; 0 .. rank)
-        {
-            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(i, i);
-        }
-        outIndexCalc ~= ";\n";
-        
-        // Calculate input index (skip broadcast axis)
-        string inIndexCalc = "    uint in_idx = in_offset";
-        size_t inDim = 0;
-        foreach (i; 0 .. rank)
-        {
-            if (i == axis) continue;  // Skip broadcast axis
-            inIndexCalc ~= format!" + out_indices[%d] * in_stride%d"(i, inDim);
-            inDim++;
-        }
-        inIndexCalc ~= ";\n";
-        
-        return format!q{#version 430
-layout(local_size_x = 256) in;
+        return q{
+            #version 430
+            layout(local_size_x = 256) in;
 
-layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
+            layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+            layout(std430, binding = 1) buffer Input { float data[]; } in_buf;
 
-uniform uint out_offset, in_offset;
-uniform uint total_size;
-%s%s
-void main() {
-    uint linear_idx = gl_GlobalInvocationID.x;
-    if (linear_idx >= total_size) return;
+            uniform uint out_offset, in_offset;
+            uniform uint total_size;
+            %{for_dims_1 uniform uint out_dim%{i%};%}
+            %{for_dims uniform uint out_stride%{i%};%}
+            %{for_in_dims uniform uint in_stride%{i%};%}
 
-%s%s%s
-    out_buf.data[out_idx] = in_buf.data[in_idx];
-}}(dimUniforms, strideUniforms, indexDecomp, outIndexCalc, inIndexCalc);
+            void main() {
+                uint linear_idx = gl_GlobalInvocationID.x;
+                if (linear_idx >= total_size) return;
+
+                // Decompose output linear index
+                uint out_indices[%{rank%}];
+                uint temp = linear_idx;
+                %{for_decomp %{is_first out_indices[%{i%}] = temp;%}%{not_first out_indices[%{i%}] = temp % out_dim%{i%};
+                temp /= out_dim%{i%};%}%}
+
+                uint out_idx = out_offset%{for_dims  + out_indices[%{i%}] * out_stride%{i%}%};
+                uint in_idx = in_offset%{for_in_idx  + out_indices[%{i%}] * in_stride%{in_dim%}%};
+
+                out_buf.data[out_idx] = in_buf.data[in_idx];
+            }
+        }.processTemplate([
+            "rank": val(rank),
+            "for_dims": loop("i", 0, rank),
+            "for_dims_1": loop("i", 1, rank),
+            "for_in_dims": loop("i", 0, rank > 0 ? rank - 1 : 0),
+            "for_decomp": forDecomp,
+            "for_in_idx": forInIdx,
+        ]).dedent;
     }
     
     /**
@@ -766,119 +771,83 @@ void main() {
      */
     private string generateMaxBackwardShader(size_t rank, size_t axis)
     {
-        string dimUniforms = "";
-        // Skip dim0 - not used in index calculation
-        foreach (i; 1 .. rank)
-        {
-            dimUniforms ~= format!"uniform uint in_dim%d;\n"(i);
-        }
-        
-        string strideUniforms = "";
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint grad_in_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank - 1)  // grad_out has one fewer dimension
-        {
-            strideUniforms ~= format!"uniform uint grad_out_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank - 1)  // output has one fewer dimension
-        {
-            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
-        }
-        
-        // Decompose input linear index
-        string indexDecomp = "    // Decompose input linear index\n";
-        indexDecomp ~= "    uint in_indices[" ~ rank.to!string ~ "];\n";
-        indexDecomp ~= "    uint temp = linear_idx;\n";
-        
-        foreach_reverse (i; 0 .. rank)
-        {
-            if (i == 0)
+        // Loop over dimensions in reverse for index decomposition
+        auto forDecomp = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            foreach_reverse (i; 0 .. rank)
             {
-                // First dimension: remainder after dividing by all others
-                indexDecomp ~= format!"    in_indices[%d] = temp;\n"(i);
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "is_first": when(i == 0),
+                    "not_first": when(i != 0)
+                ]));
             }
-            else
+            return result.data;
+        };
+        
+        // Loop for output index calc, skipping axis
+        auto forOutIdx = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            size_t outDim = 0;
+            foreach (i; 0 .. rank)
             {
-                // Other dimensions: modulo then divide
-                indexDecomp ~= format!"    in_indices[%d] = temp %% in_dim%d;\n"(i, i);
-                indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+                if (i == axis) continue;
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "out_dim": val(outDim)
+                ]));
+                outDim++;
             }
-        }
+            return result.data;
+        };
         
-        // Calculate input indices
-        string gradInIndexCalc = "    uint grad_in_idx = grad_in_offset";
-        foreach (i; 0 .. rank)
-        {
-            gradInIndexCalc ~= format!" + in_indices[%d] * grad_in_stride%d"(i, i);
-        }
-        gradInIndexCalc ~= ";\n";
-        
-        string inIndexCalc = "    uint in_idx = in_offset";
-        foreach (i; 0 .. rank)
-        {
-            inIndexCalc ~= format!" + in_indices[%d] * in_stride%d"(i, i);
-        }
-        inIndexCalc ~= ";\n";
-        
-        // Calculate output indices (skip reduction axis)
-        string outIndexCalc = "    uint out_idx = out_offset";
-        string gradOutIndexCalc = "    uint grad_out_idx = grad_out_offset";
-        size_t outDim = 0;
-        foreach (i; 0 .. rank)
-        {
-            if (i == axis) continue;
-            outIndexCalc ~= format!" + in_indices[%d] * out_stride%d"(i, outDim);
-            gradOutIndexCalc ~= format!" + in_indices[%d] * grad_out_stride%d"(i, outDim);
-            outDim++;
-        }
-        outIndexCalc ~= ";\n";
-        gradOutIndexCalc ~= ";\n";
-        
-        return format!q{#version 430
-layout(local_size_x = 256) in;
+        return q{
+            #version 430
+            layout(local_size_x = 256) in;
 
-layout(std430, binding = 0) buffer GradInput { float data[]; } grad_in_buf;
-layout(std430, binding = 1) buffer GradOutput { float data[]; } grad_out_buf;
-layout(std430, binding = 2) buffer Input { float data[]; } in_buf;
-layout(std430, binding = 3) buffer Output { float data[]; } out_buf;
+            layout(std430, binding = 0) buffer GradInput { float data[]; } grad_in_buf;
+            layout(std430, binding = 1) buffer GradOutput { float data[]; } grad_out_buf;
+            layout(std430, binding = 2) buffer Input { float data[]; } in_buf;
+            layout(std430, binding = 3) buffer Output { float data[]; } out_buf;
 
-uniform uint grad_in_offset, grad_out_offset, in_offset, out_offset;
-uniform uint total_size;
-%s%s
-void main() {
-    uint linear_idx = gl_GlobalInvocationID.x;
-    if (linear_idx >= total_size) return;
+            uniform uint grad_in_offset, grad_out_offset, in_offset, out_offset;
+            uniform uint total_size;
+            %{for_dims_1 uniform uint in_dim%{i%};%}
+            %{for_dims uniform uint grad_in_stride%{i%};%}
+            %{for_out_dims uniform uint grad_out_stride%{i%};%}
+            %{for_dims uniform uint in_stride%{i%};%}
+            %{for_out_dims uniform uint out_stride%{i%};%}
 
-%s%s%s%s%s
-    // Set gradient if this element is the max
-    if (in_buf.data[in_idx] == out_buf.data[out_idx]) {
-        grad_in_buf.data[grad_in_idx] = grad_out_buf.data[grad_out_idx];
-    }
-}}(dimUniforms, strideUniforms, indexDecomp, gradInIndexCalc, inIndexCalc, outIndexCalc, gradOutIndexCalc);
+            void main() {
+                uint linear_idx = gl_GlobalInvocationID.x;
+                if (linear_idx >= total_size) return;
+
+                // Decompose input linear index
+                uint in_indices[%{rank%}];
+                uint temp = linear_idx;
+                %{for_decomp %{is_first in_indices[%{i%}] = temp;%}%{not_first in_indices[%{i%}] = temp % in_dim%{i%};
+                temp /= in_dim%{i%};%}%}
+
+                uint grad_in_idx = grad_in_offset%{for_dims  + in_indices[%{i%}] * grad_in_stride%{i%}%};
+                uint in_idx = in_offset%{for_dims  + in_indices[%{i%}] * in_stride%{i%}%};
+                uint out_idx = out_offset%{for_out_idx  + in_indices[%{i%}] * out_stride%{out_dim%}%};
+                uint grad_out_idx = grad_out_offset%{for_out_idx  + in_indices[%{i%}] * grad_out_stride%{out_dim%}%};
+
+                // Set gradient if this element is the max
+                if (in_buf.data[in_idx] == out_buf.data[out_idx]) {
+                    grad_in_buf.data[grad_in_idx] = grad_out_buf.data[grad_out_idx];
+                }
+            }
+        }.processTemplate([
+            "rank": val(rank),
+            "for_dims": loop("i", 0, rank),
+            "for_dims_1": loop("i", 1, rank),
+            "for_out_dims": loop("i", 0, rank > 0 ? rank - 1 : 0),
+            "for_decomp": forDecomp,
+            "for_out_idx": forOutIdx,
+        ]).dedent;
     }
     
-    
-    /**
-     * Helper to generate output size calculation for reduction operations.
-     */
-    private string generateOutputSizeCalc(size_t rank, size_t axis)
-    {
-        string code = "";
-        foreach (i; 0 .. rank)
-        {
-            if (i != axis)
-            {
-                code ~= format!"    total_output *= in_dim%d;\n"(i);
-            }
-        }
-        return code;
-    }
     
     /**
      * Generate GLSL shader for concat operation.
@@ -886,103 +855,83 @@ void main() {
      */
     private string generateConcatShader(size_t rank, size_t axis)
     {
-        string dimUniforms = "";
-        foreach (i; 1 .. rank)
-        {
-            dimUniforms ~= format!"uniform uint out_dim%d;\n"(i);
-        }
-        
-        string strideUniforms = "";
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint a_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. rank)
-        {
-            strideUniforms ~= format!"uniform uint b_stride%d;\n"(i);
-        }
-        
-        // Decompose output linear index
-        string indexDecomp = "    // Decompose output linear index\n";
-        indexDecomp ~= "    uint out_indices[" ~ rank.to!string ~ "];\n";
-        indexDecomp ~= "    uint temp = linear_idx;\n";
-        
-        foreach_reverse (i; 0 .. rank)
-        {
-            if (i == 0)
+        // Loop over dimensions in reverse for index decomposition
+        auto forDecomp = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            foreach_reverse (i; 0 .. rank)
             {
-                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(i);
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "is_first": when(i == 0),
+                    "not_first": when(i != 0)
+                ]));
             }
-            else
-            {
-                indexDecomp ~= format!"    out_indices[%d] = temp %% out_dim%d;\n"(i, i);
-                indexDecomp ~= format!"    temp /= out_dim%d;\n"(i);
-            }
-        }
+            return result.data;
+        };
         
-        // Calculate output index
-        string outIndexCalc = "    uint out_idx = out_offset";
-        foreach (i; 0 .. rank)
-        {
-            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(i, i);
-        }
-        outIndexCalc ~= ";\n";
-        
-        // Determine which input to read from based on axis position
-        string inputSelect = format!"    // Select input based on position on concat axis\n";
-        inputSelect ~= format!"    if (out_indices[%d] < a_size_on_axis) {\n"(axis);
-        inputSelect ~= "        // Read from a\n";
-        inputSelect ~= "        uint a_idx = a_offset";
-        foreach (i; 0 .. rank)
-        {
-            inputSelect ~= format!" + out_indices[%d] * a_stride%d"(i, i);
-        }
-        inputSelect ~= ";\n";
-        inputSelect ~= "        out_buf.data[out_idx] = a_buf.data[a_idx];\n";
-        inputSelect ~= "    } else {\n";
-        inputSelect ~= "        // Read from b (offset index by a_size_on_axis)\n";
-        inputSelect ~= "        uint b_indices[" ~ rank.to!string ~ "];\n";
-        foreach (i; 0 .. rank)
-        {
-            if (i == axis)
+        // Loop for b_indices assignment
+        auto forBIndices = (string content, Callbacks cbs) {
+            auto result = appender!string;
+            foreach (i; 0 .. rank)
             {
-                inputSelect ~= format!"        b_indices[%d] = out_indices[%d] - a_size_on_axis;\n"(i, i);
+                result ~= processTemplate(content, cbs.merge([
+                    "i": val(i),
+                    "is_axis": when(i == axis),
+                    "not_axis": when(i != axis)
+                ]));
             }
-            else
-            {
-                inputSelect ~= format!"        b_indices[%d] = out_indices[%d];\n"(i, i);
-            }
-        }
-        inputSelect ~= "        uint b_idx = b_offset";
-        foreach (i; 0 .. rank)
-        {
-            inputSelect ~= format!" + b_indices[%d] * b_stride%d"(i, i);
-        }
-        inputSelect ~= ";\n";
-        inputSelect ~= "        out_buf.data[out_idx] = b_buf.data[b_idx];\n";
-        inputSelect ~= "    }\n";
+            return result.data;
+        };
         
-        return format!q{#version 430
-layout(local_size_x = 256) in;
+        return q{
+            #version 430
+            layout(local_size_x = 256) in;
 
-layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
-layout(std430, binding = 2) buffer InputB { float data[]; } b_buf;
+            layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+            layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
+            layout(std430, binding = 2) buffer InputB { float data[]; } b_buf;
 
-uniform uint out_offset, a_offset, b_offset;
-uniform uint total_size;
-uniform uint a_size_on_axis;
-%s%s
-void main() {
-    uint linear_idx = gl_GlobalInvocationID.x;
-    if (linear_idx >= total_size) return;
+            uniform uint out_offset, a_offset, b_offset;
+            uniform uint total_size;
+            uniform uint a_size_on_axis;
+            %{for_dims_1 uniform uint out_dim%{i%};%}
+            %{for_dims uniform uint out_stride%{i%};%}
+            %{for_dims uniform uint a_stride%{i%};%}
+            %{for_dims uniform uint b_stride%{i%};%}
 
-%s%s%s
-}}(dimUniforms, strideUniforms, indexDecomp, outIndexCalc, inputSelect);
+            void main() {
+                uint linear_idx = gl_GlobalInvocationID.x;
+                if (linear_idx >= total_size) return;
+
+                // Decompose output linear index
+                uint out_indices[%{rank%}];
+                uint temp = linear_idx;
+                %{for_decomp %{is_first out_indices[%{i%}] = temp;%}%{not_first out_indices[%{i%}] = temp % out_dim%{i%};
+                temp /= out_dim%{i%};%}%}
+
+                uint out_idx = out_offset%{for_dims  + out_indices[%{i%}] * out_stride%{i%}%};
+
+                // Select input based on position on concat axis
+                if (out_indices[%{axis%}] < a_size_on_axis) {
+                    // Read from a
+                    uint a_idx = a_offset%{for_dims  + out_indices[%{i%}] * a_stride%{i%}%};
+                    out_buf.data[out_idx] = a_buf.data[a_idx];
+                } else {
+                    // Read from b (offset index by a_size_on_axis)
+                    uint b_indices[%{rank%}];
+                    %{for_b_indices %{is_axis b_indices[%{i%}] = out_indices[%{i%}] - a_size_on_axis;%}%{not_axis b_indices[%{i%}] = out_indices[%{i%}];%}%}
+                    uint b_idx = b_offset%{for_dims  + b_indices[%{i%}] * b_stride%{i%}%};
+                    out_buf.data[out_idx] = b_buf.data[b_idx];
+                }
+            }
+        }.processTemplate([
+            "rank": val(rank),
+            "axis": val(axis),
+            "for_dims": loop("i", 0, rank),
+            "for_dims_1": loop("i", 1, rank),
+            "for_decomp": forDecomp,
+            "for_b_indices": forBIndices,
+        ]).dedent;
     }
     
     /**
@@ -991,160 +940,144 @@ void main() {
      */
     private string generateMatmulShader(size_t numBatchDims, size_t M, size_t K, size_t N)
     {
-        // Generate batch dimension uniforms
-        string batchDimUniforms = "";
-        foreach (i; 0 .. numBatchDims)
-        {
-            batchDimUniforms ~= format!"uniform uint batch_dim%d;\n"(i);
-        }
+        const size_t totalDims = numBatchDims + 2;
+        const size_t aRowStride = numBatchDims;
+        const size_t aColStride = numBatchDims + 1;
+        const size_t bRowStride = numBatchDims;
+        const size_t bColStride = numBatchDims + 1;
+        const size_t outRowStride = numBatchDims;
+        const size_t outColStride = numBatchDims + 1;
+        const bool hasBatch = numBatchDims > 0;
         
-        // Generate stride uniforms
-        string strideUniforms = "";
-        size_t totalDims = numBatchDims + 2;
-        foreach (i; 0 .. totalDims)
-        {
-            strideUniforms ~= format!"uniform uint out_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. totalDims)
-        {
-            strideUniforms ~= format!"uniform uint a_stride%d;\n"(i);
-        }
-        foreach (i; 0 .. totalDims)
-        {
-            strideUniforms ~= format!"uniform uint b_stride%d;\n"(i);
-        }
-        
-        // Generate batch index calculation (from tile index)
-        string batchIndexCalc = "";
-        if (numBatchDims > 0)
-        {
-            batchIndexCalc = "    // Calculate batch indices from tile index\n";
-            batchIndexCalc ~= "    uint batch_idx = tile_idx / (tiles_M * tiles_N);\n";
-            batchIndexCalc ~= "    uint batch_indices[" ~ numBatchDims.to!string ~ "];\n";
-            batchIndexCalc ~= "    uint temp = batch_idx;\n";
-            
+        // Loop over batch dimensions in reverse for index decomposition
+        auto forBatchDecomp = (string content, Callbacks cbs) {
+            auto result = appender!string;
             foreach_reverse (i; 0 .. numBatchDims)
             {
-                batchIndexCalc ~= format!"    batch_indices[%d] = temp %% batch_dim%d;\n"(i, i);
-                batchIndexCalc ~= format!"    temp /= batch_dim%d;\n"(i);
+                result ~= processTemplate(content, cbs.merge(["i": val(i)]));
             }
-            
-            // Calculate batch offsets
-            batchIndexCalc ~= "\n    // Calculate batch offsets\n";
-            batchIndexCalc ~= "    uint a_batch_offset = a_offset;\n";
-            batchIndexCalc ~= "    uint b_batch_offset = b_offset;\n";
-            batchIndexCalc ~= "    uint out_batch_offset = out_offset;\n";
-            
-            foreach (i; 0 .. numBatchDims)
-            {
-                batchIndexCalc ~= format!"    a_batch_offset += batch_indices[%d] * a_stride%d;\n"(i, i);
-                batchIndexCalc ~= format!"    b_batch_offset += batch_indices[%d] * b_stride%d;\n"(i, i);
-                batchIndexCalc ~= format!"    out_batch_offset += batch_indices[%d] * out_stride%d;\n"(i, i);
-            }
-        }
-        else
-        {
-            batchIndexCalc = "    uint a_batch_offset = a_offset;\n";
-            batchIndexCalc ~= "    uint b_batch_offset = b_offset;\n";
-            batchIndexCalc ~= "    uint out_batch_offset = out_offset;\n";
-        }
+            return result.data;
+        };
         
-        // Matrix stride indices (last 2 dimensions)
-        size_t aRowStride = numBatchDims;
-        size_t aColStride = numBatchDims + 1;
-        size_t bRowStride = numBatchDims;
-        size_t bColStride = numBatchDims + 1;
-        size_t outRowStride = numBatchDims;
-        size_t outColStride = numBatchDims + 1;
-        
-        return format!q{#version 430
-layout(local_size_x = 64) in;
+        return q{
+            #version 430
+            layout(local_size_x = 64) in;
 
-layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
-layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
-layout(std430, binding = 2) buffer InputB { float data[]; } b_buf;
+            layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
+            layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
+            layout(std430, binding = 2) buffer InputB { float data[]; } b_buf;
 
-uniform uint M, K, N;
-uniform uint num_batches;
-uniform uint out_offset, a_offset, b_offset;
-%s%s
+            uniform uint M, K, N;
+            uniform uint num_batches;
+            uniform uint out_offset, a_offset, b_offset;
+            %{for_batch uniform uint batch_dim%{i%};%}
+            %{for_dims uniform uint out_stride%{i%};%}
+            %{for_dims uniform uint a_stride%{i%};%}
+            %{for_dims uniform uint b_stride%{i%};%}
 
-// Load a 4x4 tile from A starting at (row, col)
-// mat4 is column-major: mat[col][row]
-// We load so that matA[k][r] = A[row+r, col+k]
-mat4 loadTileA(uint batch_offset, uint row, uint col, uint a_row_stride, uint a_col_stride) {
-    mat4 tile = mat4(0.0);
-    for (uint dk = 0; dk < 4; dk++) {
-        for (uint r = 0; r < 4; r++) {
-            uint i = row + r;
-            uint k = col + dk;
-            if (i < M && k < K) {
-                tile[dk][r] = a_buf.data[batch_offset + i * a_row_stride + k * a_col_stride];
+            // Load a 4x4 tile from A starting at (row, col)
+            // mat4 is column-major: mat[col][row]
+            // We load so that matA[k][r] = A[row+r, col+k]
+            mat4 loadTileA(uint batch_offset, uint row, uint col, uint a_row_stride, uint a_col_stride) {
+                mat4 tile = mat4(0.0);
+                for (uint dk = 0; dk < 4; dk++) {
+                    for (uint r = 0; r < 4; r++) {
+                        uint i = row + r;
+                        uint k = col + dk;
+                        if (i < M && k < K) {
+                            tile[dk][r] = a_buf.data[batch_offset + i * a_row_stride + k * a_col_stride];
+                        }
+                    }
+                }
+                return tile;
             }
-        }
-    }
-    return tile;
-}
 
-// Load a 4x4 tile from B starting at (row, col)
-// We load so that matB[c][k] = B[row+k, col+c]
-mat4 loadTileB(uint batch_offset, uint row, uint col, uint b_row_stride, uint b_col_stride) {
-    mat4 tile = mat4(0.0);
-    for (uint c = 0; c < 4; c++) {
-        for (uint dk = 0; dk < 4; dk++) {
-            uint k = row + dk;
-            uint j = col + c;
-            if (k < K && j < N) {
-                tile[c][dk] = b_buf.data[batch_offset + k * b_row_stride + j * b_col_stride];
+            // Load a 4x4 tile from B starting at (row, col)
+            // We load so that matB[c][k] = B[row+k, col+c]
+            mat4 loadTileB(uint batch_offset, uint row, uint col, uint b_row_stride, uint b_col_stride) {
+                mat4 tile = mat4(0.0);
+                for (uint c = 0; c < 4; c++) {
+                    for (uint dk = 0; dk < 4; dk++) {
+                        uint k = row + dk;
+                        uint j = col + c;
+                        if (k < K && j < N) {
+                            tile[c][dk] = b_buf.data[batch_offset + k * b_row_stride + j * b_col_stride];
+                        }
+                    }
+                }
+                return tile;
             }
-        }
-    }
-    return tile;
-}
 
-void main() {
-    uint tile_idx = gl_GlobalInvocationID.x;
-    
-    // Number of 4x4 tiles in output
-    uint tiles_M = (M + 3) / 4;
-    uint tiles_N = (N + 3) / 4;
-    uint total_tiles = num_batches * tiles_M * tiles_N;
-    
-    if (tile_idx >= total_tiles) return;
+            void main() {
+                uint tile_idx = gl_GlobalInvocationID.x;
 
-%s
-    // Calculate tile position within batch
-    uint tile_in_batch = tile_idx %% (tiles_M * tiles_N);
-    uint tile_i = tile_in_batch / tiles_N;
-    uint tile_j = tile_in_batch %% tiles_N;
-    
-    // Output tile position in elements
-    uint out_row = tile_i * 4;
-    uint out_col = tile_j * 4;
-    
-    // Accumulate result using mat4 multiplication
-    mat4 result = mat4(0.0);
-    
-    // Tile over K dimension in steps of 4
-    uint tiles_K = (K + 3) / 4;
-    for (uint tk = 0; tk < tiles_K; tk++) {
-        mat4 tileA = loadTileA(a_batch_offset, out_row, tk * 4, a_stride%d, a_stride%d);
-        mat4 tileB = loadTileB(b_batch_offset, tk * 4, out_col, b_stride%d, b_stride%d);
-        result += tileA * tileB;  // Hardware-accelerated 4x4 matmul
-    }
-    
-    // Write result tile to output (with bounds checking for edge tiles)
-    for (uint c = 0; c < 4; c++) {
-        for (uint r = 0; r < 4; r++) {
-            uint i = out_row + r;
-            uint j = out_col + c;
-            if (i < M && j < N) {
-                out_buf.data[out_batch_offset + i * out_stride%d + j * out_stride%d] = result[c][r];
+                // Number of 4x4 tiles in output
+                uint tiles_M = (M + 3) / 4;
+                uint tiles_N = (N + 3) / 4;
+                uint total_tiles = num_batches * tiles_M * tiles_N;
+
+                if (tile_idx >= total_tiles) return;
+
+                %{if_batch // Calculate batch indices from tile index
+                uint batch_idx = tile_idx / (tiles_M * tiles_N);
+                uint batch_indices[%{num_batch%}];
+                uint temp = batch_idx;
+                %{for_batch_decomp batch_indices[%{i%}] = temp % batch_dim%{i%};
+                temp /= batch_dim%{i%};%}
+
+                // Calculate batch offsets
+                uint a_batch_offset = a_offset%{for_batch  + batch_indices[%{i%}] * a_stride%{i%}%};
+                uint b_batch_offset = b_offset%{for_batch  + batch_indices[%{i%}] * b_stride%{i%}%};
+                uint out_batch_offset = out_offset%{for_batch  + batch_indices[%{i%}] * out_stride%{i%}%};%}
+                %{if_no_batch uint a_batch_offset = a_offset;
+                uint b_batch_offset = b_offset;
+                uint out_batch_offset = out_offset;%}
+
+                // Calculate tile position within batch
+                uint tile_in_batch = tile_idx % (tiles_M * tiles_N);
+                uint tile_i = tile_in_batch / tiles_N;
+                uint tile_j = tile_in_batch % tiles_N;
+
+                // Output tile position in elements
+                uint out_row = tile_i * 4;
+                uint out_col = tile_j * 4;
+
+                // Accumulate result using mat4 multiplication
+                mat4 result = mat4(0.0);
+
+                // Tile over K dimension in steps of 4
+                uint tiles_K = (K + 3) / 4;
+                for (uint tk = 0; tk < tiles_K; tk++) {
+                    mat4 tileA = loadTileA(a_batch_offset, out_row, tk * 4, a_stride%{a_row_stride%}, a_stride%{a_col_stride%});
+                    mat4 tileB = loadTileB(b_batch_offset, tk * 4, out_col, b_stride%{b_row_stride%}, b_stride%{b_col_stride%});
+                    result += tileA * tileB;  // Hardware-accelerated 4x4 matmul
+                }
+
+                // Write result tile to output (with bounds checking for edge tiles)
+                for (uint c = 0; c < 4; c++) {
+                    for (uint r = 0; r < 4; r++) {
+                        uint i = out_row + r;
+                        uint j = out_col + c;
+                        if (i < M && j < N) {
+                            out_buf.data[out_batch_offset + i * out_stride%{out_row_stride%} + j * out_stride%{out_col_stride%}] = result[c][r];
+                        }
+                    }
+                }
             }
-        }
-    }
-}}(batchDimUniforms, strideUniforms, batchIndexCalc, 
-   aRowStride, aColStride, bRowStride, bColStride, outRowStride, outColStride);
+        }.processTemplate([
+            "for_batch": loop("i", 0, numBatchDims),
+            "for_dims": loop("i", 0, totalDims),
+            "for_batch_decomp": forBatchDecomp,
+            "if_batch": when(hasBatch),
+            "if_no_batch": when(!hasBatch),
+            "num_batch": val(numBatchDims),
+            "a_row_stride": val(aRowStride),
+            "a_col_stride": val(aColStride),
+            "b_row_stride": val(bRowStride),
+            "b_col_stride": val(bColStride),
+            "out_row_stride": val(outRowStride),
+            "out_col_stride": val(outColStride),
+        ]).dedent;
     }
     
     // Reduce operations
