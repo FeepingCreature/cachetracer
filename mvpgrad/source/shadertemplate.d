@@ -10,11 +10,11 @@
  */
 module shadertemplate;
 
-import std.algorithm;
-import std.array;
-import std.conv;
-import std.range;
-import std.string;
+import std.algorithm : all, count, countUntil, filter, findSplit, map, minElement, startsWith, strip, until;
+import std.array : appender;
+import std.conv : to;
+import std.range : drop, retro;
+import std.string : chomp, empty, join, split, strip;
 
 version (unittest) import dshould;
 
@@ -41,10 +41,30 @@ string processTemplate(string template_, Callback[string] callbacks)
     {
         // Find next %{
         auto split = remaining.findSplit("%{");
-        result ~= split[0];
+        string before = split[0];
         
         if (split[1].empty)
+        {
+            result ~= before;
             break;
+        }
+        
+        // Check if %{ is at line start (only whitespace before it on this line)
+        // If so, absorb that leading whitespace
+        auto lastNewline = before.retro.countUntil('\n');
+        if (lastNewline < 0)
+            lastNewline = before.length;  // No newline found, check from start
+        
+        string linePrefix = before[$ - lastNewline .. $];
+        if (linePrefix.all!(c => c == ' ' || c == '\t'))
+        {
+            // Absorb the leading whitespace - don't include it in output
+            result ~= before[0 .. $ - lastNewline];
+        }
+        else
+        {
+            result ~= before;
+        }
         
         remaining = split[2];
         
@@ -87,6 +107,10 @@ string processTemplate(string template_, Callback[string] callbacks)
         
         string content = remaining[0 .. pos];
         remaining = remaining[pos + 2 .. $];
+        
+        // If %} is followed by a newline, absorb it
+        if (!remaining.empty && remaining[0] == '\n')
+            remaining = remaining[1 .. $];
         
         if (name !in callbacks)
             throw new Exception("Unknown template callback: '" ~ name ~ "'");
@@ -299,11 +323,10 @@ unittest
     
     auto result = q{
         // Uniforms
-        %{for_dims_1 uniform uint dim%{d%};
-        %}
+        %{for_dims_1 uniform uint dim%{d%};%}
+
         // Strides
-        %{for_dims uniform uint stride%{d%};
-        %}
+        %{for_dims uniform uint stride%{d%};%}
     }.dedent.processTemplate([
         "rank": val(rank),
         "for_dims": loop("d", 0, rank),
@@ -320,6 +343,33 @@ unittest
         uniform uint stride1;
         uniform uint stride2;
     }.dedent);
+}
+
+@("Line-owning tags absorb whitespace and newlines")
+unittest
+{
+    auto result = q{
+        code
+            %{loop        item%{i%};%}
+        more
+    }.dedent.processTemplate([
+        "loop": loop("i", 0, 3)
+    ]);
+    
+    result.should.be(q{
+        code
+                item0;
+                item1;
+                item2;
+        more
+    }.dedent);
+}
+
+@("Inline tags don't absorb")
+unittest
+{
+    auto result = "x%{v%}y".processTemplate(["v": val(42)]);
+    result.should.be("x42y");
 }
 
 @("Skip in loop with closure")
