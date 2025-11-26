@@ -303,6 +303,28 @@ static foreach (backendName; ["CPU", "GL"])
         gradInput.cleanup(backend);
     }
 
+    @("SumNode reduce to scalar with " ~ backendName ~ " backend")
+    unittest
+    {
+        scope backend = createBackend(backendName);
+    
+        // Create 1D input: [1, 2, 3, 4, 5]
+        auto input = TestTensor.create(backend, [5], [1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+
+        // Sum along axis 0 -> scalar (empty shape [])
+        // Expected: 1+2+3+4+5 = 15
+        auto output = TestTensor.create(backend, cast(size_t[])[]);  // Scalar has empty dims
+
+        auto sumNode = new SumNode(0);
+        sumNode.forward(backend, output.view, [input.view]);
+
+        auto result = output.download(backend);
+        result.should.equal([15.0f]);
+    
+        input.cleanup(backend);
+        output.cleanup(backend);
+    }
+
     @("MaxNode forward pass with " ~ backendName ~ " backend")
     unittest
     {
