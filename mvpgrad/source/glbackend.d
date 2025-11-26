@@ -7,7 +7,7 @@ import backend;
 import gl;
 import glcontext;
 import glshader;
-import shadertemplate;
+import shadertemplate : Callbacks, dedent, loop, merge, processTemplate, val, when;
 import std.array : appender;
 import std.conv;
 import std.format;
@@ -453,17 +453,8 @@ class GLBackend : Backend
     {
         const bool scalarOutput = rank <= 1;
         
-        // Build callbacks for template
-        Callback[string] cb;
-        
-        // Loop over all input dimensions
-        cb["for_dims"] = loop("i", 0, rank);
-        
-        // Loop over output dimensions (one fewer than input)
-        cb["for_out_dims"] = loop("i", 0, rank > 0 ? rank - 1 : 0);
-        
         // Loop over dimensions in reverse, skipping axis (for index decomposition)
-        cb["for_decomp"] = (string content, Callbacks cbs) {
+        auto forDecomp = (string content, Callbacks cbs) {
             auto result = appender!string;
             size_t outDim = 0;
             foreach_reverse (i; 0 .. rank)
@@ -481,7 +472,7 @@ class GLBackend : Backend
         };
         
         // Loop over dimensions for output index calc, skipping axis
-        cb["for_out_idx"] = (string content, Callbacks cbs) {
+        auto forOutIdx = (string content, Callbacks cbs) {
             auto result = appender!string;
             size_t outDim = 0;
             foreach (i; 0 .. rank)
@@ -497,7 +488,7 @@ class GLBackend : Backend
         };
         
         // Loop over dimensions for input index calc, with axis handling
-        cb["for_in_idx"] = (string content, Callbacks cbs) {
+        auto forInIdx = (string content, Callbacks cbs) {
             auto result = appender!string;
             size_t outDim = 0;
             foreach (i; 0 .. rank)
@@ -514,7 +505,7 @@ class GLBackend : Backend
         };
         
         // Loop for output size calculation (multiply all dims except axis)
-        cb["for_size"] = (string content, Callbacks cbs) {
+        auto forSize = (string content, Callbacks cbs) {
             auto result = appender!string;
             foreach (i; 0 .. rank)
             {
@@ -524,12 +515,7 @@ class GLBackend : Backend
             return result.data;
         };
         
-        // Conditionals
-        cb["if_scalar"] = when(scalarOutput);
-        cb["if_not_scalar"] = when(!scalarOutput);
-        cb["out_rank"] = val(rank - 1);
-        
-        return dedent(processTemplate(q{
+        return q{
             #version 430
             layout(local_size_x = 256) in;
 
@@ -571,7 +557,17 @@ class GLBackend : Backend
 
                 out_buf.data[out_idx] = sum;
             }
-        }, cb));
+        }.dedent.processTemplate([
+            "for_dims": loop("i", 0, rank),
+            "for_out_dims": loop("i", 0, rank > 0 ? rank - 1 : 0),
+            "for_decomp": forDecomp,
+            "for_out_idx": forOutIdx,
+            "for_in_idx": forInIdx,
+            "for_size": forSize,
+            "if_scalar": when(scalarOutput),
+            "if_not_scalar": when(!scalarOutput),
+            "out_rank": val(rank - 1),
+        ]);
     }
     
     /**
