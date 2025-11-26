@@ -10,10 +10,11 @@
  */
 module shadertemplate;
 
-import std.algorithm : countUntil, findSplit, startsWith;
-import std.array : appender;
-import std.conv : to;
+import std.algorithm;
+import std.array;
+import std.conv;
 import std.range;
+import std.string;
 
 /// Callback receives content and current callbacks, returns replacement string.
 alias Callback = string delegate(string content, Callbacks callbacks);
@@ -95,7 +96,59 @@ string processTemplate(string template_, Callback[string] callbacks)
 }
 
 // ============================================================================
-// Helper functions to create common callbacks
+// Helper functions
+// ============================================================================
+
+/**
+ * Merge two callback maps, with additions overwriting base.
+ * Useful for extending callbacks in loops.
+ * 
+ * Example:
+ *   auto newCb = callbacks.merge(["i": val(idx), "is_last": when(idx == last)]);
+ */
+Callback[string] merge(Callbacks base, Callback[string] additions)
+{
+    Callback[string] result;
+    foreach (k, v; base)
+        result[k] = v;
+    foreach (k, v; additions)
+        result[k] = v;
+    return result;
+}
+
+/// ditto - also works with plain AA as base
+Callback[string] merge(Callback[string] base, Callback[string] additions)
+{
+    Callback[string] result;
+    foreach (k, v; base)
+        result[k] = v;
+    foreach (k, v; additions)
+        result[k] = v;
+    return result;
+}
+
+/**
+ * Remove leading indentation from a multi-line string.
+ * Finds the minimum indentation across all non-empty lines and removes it.
+ * Also strips leading/trailing empty lines.
+ * 
+ * Useful for writing shader templates inline with proper indentation.
+ */
+string dedent(string text)
+{
+    const lines = text.chomp.split("\n");
+    const prefixLength = lines
+        .filter!(line => !line.strip.empty)
+        .map!(line => line.until!(c => c != ' ').count)
+        .minElement(size_t.max);
+    return lines
+        .strip!(line => line.strip.empty)
+        .map!(line => line.drop(prefixLength))
+        .join("\n");
+}
+
+// ============================================================================
+// Callback factory functions
 // ============================================================================
 
 /**
@@ -117,10 +170,7 @@ Callback loop(string varName, size_t start, size_t end)
         auto result = appender!string;
         foreach (idx; start .. end)
         {
-            Callbacks newCb;
-            foreach (k, v; callbacks)
-                newCb[k] = v;
-            newCb[varName] = val(idx);
+            auto newCb = callbacks.merge([varName: val(idx)]);
             result ~= processTemplate(content, newCb);
         }
         return result.data;
@@ -158,6 +208,36 @@ Callback skipWhen(bool condition)
 // ============================================================================
 // Unit tests
 // ============================================================================
+
+@("merge combines callbacks")
+unittest
+{
+    Callback[string] base = ["a": val(1), "b": val(2)];
+    auto merged = base.merge(["b": val(20), "c": val(3)]);
+    
+    assert(merged["a"]("", Callbacks.init) == "1");
+    assert(merged["b"]("", Callbacks.init) == "20");  // overwritten
+    assert(merged["c"]("", Callbacks.init) == "3");
+}
+
+@("dedent removes common indentation")
+unittest
+{
+    auto result = dedent("
+        line1
+        line2
+            indented
+        line3
+    ");
+    assert(result == "line1\nline2\n    indented\nline3", "Got: " ~ result);
+}
+
+@("dedent handles already unindented")
+unittest
+{
+    auto result = dedent("line1\nline2");
+    assert(result == "line1\nline2", "Got: " ~ result);
+}
 
 @("Simple substitution")
 unittest
@@ -253,11 +333,7 @@ unittest
         foreach (d; 0 .. rank)
         {
             if (d == axis) continue;  // Skip axis
-            Callbacks newCb;
-            foreach (k, v; callbacks)
-                newCb[k] = v;
-            newCb["d"] = val(d);
-            result ~= processTemplate(content, newCb);
+            result ~= processTemplate(content, callbacks.merge(["d": val(d)]));
         }
         return result.data;
     };

@@ -4,6 +4,7 @@
  */
 module shadegen;
 
+import shadertemplate : dedent;
 import std.format;
 import std.conv : to;
 version(unittest) import dshould;
@@ -401,19 +402,3 @@ void main() {
 }`.dedent);
 }
 
-string dedent(string text)
-{
-    import std.algorithm : astrip = strip, count, filter, find, map, minElement, until;
-    import std.range : drop;
-    import std.string : chomp, empty, join, split, strip;
-
-    const lines = text.chomp.split("\n");
-    const prefixLength = lines
-        .filter!(line => !line.strip.empty)
-        .map!(line => line.until!(a => a != ' ').count)
-        .minElement;
-    return lines
-        .astrip!(line => line.strip.empty)
-        .map!(a => a.drop(prefixLength))
-        .join("\n");
-}
