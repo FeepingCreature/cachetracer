@@ -524,30 +524,29 @@ class GLBackend : Backend
 
             uniform uint out_offset, in_offset;
             uniform uint axis_size;
-            %{for_dims uniform uint in_dim%{i%};
-            %}%{for_out_dims uniform uint out_stride%{i%};
-            %}%{for_dims uniform uint in_stride%{i%};
-            %}
+            %{for_dims uniform uint in_dim%{i%};%}
+            %{for_out_dims uniform uint out_stride%{i%};%}
+            %{for_dims uniform uint in_stride%{i%};%}
+
             void main() {
                 uint linear_idx = gl_GlobalInvocationID.x;
                 // Total output elements (input size / axis_size)
                 uint total_output = 1;
-            %{for_size     total_output *= in_dim%{i%};
-            %}
+                %{for_size total_output *= in_dim%{i%};%}
+
                 if (linear_idx >= total_output) return;
 
-            %{if_scalar     // Scalar output - no index decomposition needed
-                uint out_idx = out_offset;
-            %}%{if_not_scalar     // Decompose output linear index
+                %{if_scalar // Scalar output - no index decomposition needed
+                uint out_idx = out_offset;%}
+                %{if_not_scalar // Decompose output linear index
                 uint out_indices[%{out_rank%}];
                 uint temp = linear_idx;
-            %{for_decomp %{is_last     out_indices[%{out_dim%}] = temp;
-            %}%{not_last     out_indices[%{out_dim%}] = temp % in_dim%{i%};
-                temp /= in_dim%{i%};
-            %}%}
+                %{for_decomp %{is_last out_indices[%{out_dim%}] = temp;%}%{not_last out_indices[%{out_dim%}] = temp % in_dim%{i%};
+                temp /= in_dim%{i%};%}%}
+
                 // Calculate output buffer index
-                uint out_idx = out_offset%{for_out_idx  + out_indices[%{out_dim%}] * out_stride%{out_dim%}%};
-            %}
+                uint out_idx = out_offset%{for_out_idx  + out_indices[%{out_dim%}] * out_stride%{out_dim%}%};%}
+
                 // Sum over reduction axis
                 float sum = 0.0;
                 for (uint k = 0; k < axis_size; k++) {
@@ -557,7 +556,7 @@ class GLBackend : Backend
 
                 out_buf.data[out_idx] = sum;
             }
-        }.dedent.processTemplate([
+        }.processTemplate([
             "for_dims": loop("i", 0, rank),
             "for_out_dims": loop("i", 0, rank > 0 ? rank - 1 : 0),
             "for_decomp": forDecomp,
@@ -567,7 +566,7 @@ class GLBackend : Backend
             "if_scalar": when(scalarOutput),
             "if_not_scalar": when(!scalarOutput),
             "out_rank": val(rank - 1),
-        ]);
+        ]).dedent;
     }
     
     /**
