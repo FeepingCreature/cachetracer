@@ -244,52 +244,52 @@ unittest
 @("Simple substitution")
 unittest
 {
-    auto result = processTemplate(
-        "uniform uint dim%{i%};",
-        ["i": val(3)]
-    );
-    assert(result == "uniform uint dim3;", "Got: " ~ result);
+    auto result = "uniform uint dim%{i%};".processTemplate([
+        "i": val(3)
+    ]);
+    
+    result.should.be("uniform uint dim3;");
 }
 
 @("Loop with substitution")
 unittest
 {
-    auto result = processTemplate(
-        "%{loop uniform uint dim%{i%};\n%}",
-        ["loop": loop("i", 0, 3)]
-    );
-    assert(result == "uniform uint dim0;\nuniform uint dim1;\nuniform uint dim2;\n", 
-           "Got: " ~ result);
+    auto result = q{
+        %{loop uniform uint dim%{i%};
+        %}
+    }.dedent.processTemplate([
+        "loop": loop("i", 0, 3)
+    ]).strip;
+    
+    result.should.be(q{
+        uniform uint dim0;
+        uniform uint dim1;
+        uniform uint dim2;
+    }.dedent);
 }
 
 @("Nested loops")
 unittest
 {
-    Callbacks cb;
-    cb["outer"] = loop("i", 0, 2);
-    cb["inner"] = loop("j", 0, 2);
+    auto result = q{
+        %{outer [%{i%}: %{inner %{j%}%}]
+        %}
+    }.dedent.processTemplate([
+        "outer": loop("i", 0, 2),
+        "inner": loop("j", 0, 2)
+    ]).strip;
     
-    auto result = processTemplate(
-        "%{outer [%{i%}: %{inner %{j%}%}]\n%}",
-        cb
-    );
-    assert(result == "[0: 01]\n[1: 01]\n", "Got: " ~ result);
+    result.should.be(q{
+        [0: 01]
+        [1: 01]
+    }.dedent);
 }
 
 @("Conditional")
 unittest
 {
-    auto result1 = processTemplate(
-        "A%{cond B%}C",
-        ["cond": when(true)]
-    );
-    assert(result1 == "ABC", "Got: " ~ result1);
-    
-    auto result2 = processTemplate(
-        "A%{cond B%}C",
-        ["cond": when(false)]
-    );
-    assert(result2 == "AC", "Got: " ~ result2);
+    "A%{cond B%}C".processTemplate(["cond": when(true)]).should.be("ABC");
+    "A%{cond B%}C".processTemplate(["cond": when(false)]).should.be("AC");
 }
 
 @("Complex shader-like template")
@@ -339,9 +339,9 @@ unittest
         return result.data;
     };
     
-    auto result = processTemplate(
-        "%{for_skip dim%{d%} %}",
-        ["for_skip": skipLoop]
-    );
-    assert(result == "dim0 dim2 ", "Got: " ~ result);
+    auto result = "%{for_skip dim%{d%} %}".processTemplate([
+        "for_skip": skipLoop
+    ]);
+    
+    result.should.be("dim0 dim2 ");
 }
