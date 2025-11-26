@@ -466,37 +466,51 @@ class GLBackend : Backend
         }
         
         // Generate code to decompose output linear index to multi-dimensional indices
-        string indexDecomp = "    // Decompose output linear index\n";
-        indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
-        indexDecomp ~= "    uint temp = linear_idx;\n";
-        
-        size_t outDim = 0;
-        foreach_reverse (i; 0 .. rank)
+        string indexDecomp = "";
+        string outIndexCalc = "";
+        size_t outDim = 0;  // Declare outside block - needed later for sumLoop
+        const bool scalarOutput = rank - 1 == 0;
+
+        if (scalarOutput)
         {
-            if (i == axis) continue;  // Skip reduction axis
+            // Scalar output: no index decomposition needed
+            indexDecomp = "    // Scalar output - no index decomposition needed\n";
+            outIndexCalc = "    uint out_idx = out_offset;\n";
+        }
+        else
+        {
+            indexDecomp = "    // Decompose output linear index\n";
+            indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
+            indexDecomp ~= "    uint temp = linear_idx;\n";
             
-            if (outDim == rank - 2)  // Last output dimension
+            outDim = 0;
+            foreach_reverse (i; 0 .. rank)
             {
-                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
+                if (i == axis) continue;  // Skip reduction axis
+                
+                if (outDim == rank - 2)  // Last output dimension
+                {
+                    indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
+                }
+                else
+                {
+                    indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
+                    indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+                }
+                outDim++;
             }
-            else
+            
+            // Generate code to calculate output buffer index
+            outIndexCalc = "    uint out_idx = out_offset";
+            outDim = 0;
+            foreach (i; 0 .. rank)
             {
-                indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
-                indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+                if (i == axis) continue;
+                outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
+                outDim++;
             }
-            outDim++;
+            outIndexCalc ~= ";\n";
         }
-        
-        // Generate code to calculate output buffer index
-        string outIndexCalc = "    uint out_idx = out_offset";
-        outDim = 0;
-        foreach (i; 0 .. rank)
-        {
-            if (i == axis) continue;
-            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
-            outDim++;
-        }
-        outIndexCalc ~= ";\n";
         
         // Generate code to build input indices and sum over reduction axis
         string sumLoop = "    // Sum over reduction axis\n";
@@ -566,36 +580,50 @@ void main() {
             strideUniforms ~= format!"uniform uint in_stride%d;\n"(i);
         }
         
-        string indexDecomp = "    // Decompose output linear index\n";
-        indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
-        indexDecomp ~= "    uint temp = linear_idx;\n";
+        string indexDecomp = "";
+        string outIndexCalc = "";
+        size_t outDim = 0;  // Declare outside block - needed later for maxLoop
+        const bool scalarOutput = rank - 1 == 0;
         
-        size_t outDim = 0;
-        foreach_reverse (i; 0 .. rank)
+        if (scalarOutput)
         {
-            if (i == axis) continue;
+            // Scalar output: no index decomposition needed
+            indexDecomp = "    // Scalar output - no index decomposition needed\n";
+            outIndexCalc = "    uint out_idx = out_offset;\n";
+        }
+        else
+        {
+            indexDecomp = "    // Decompose output linear index\n";
+            indexDecomp ~= "    uint out_indices[" ~ (rank - 1).to!string ~ "];\n";
+            indexDecomp ~= "    uint temp = linear_idx;\n";
             
-            if (outDim == rank - 2)
+            outDim = 0;
+            foreach_reverse (i; 0 .. rank)
             {
-                indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
+                if (i == axis) continue;
+                
+                if (outDim == rank - 2)
+                {
+                    indexDecomp ~= format!"    out_indices[%d] = temp;\n"(outDim);
+                }
+                else
+                {
+                    indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
+                    indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+                }
+                outDim++;
             }
-            else
+            
+            outIndexCalc = "    uint out_idx = out_offset";
+            outDim = 0;
+            foreach (i; 0 .. rank)
             {
-                indexDecomp ~= format!"    out_indices[%d] = temp %% in_dim%d;\n"(outDim, i);
-                indexDecomp ~= format!"    temp /= in_dim%d;\n"(i);
+                if (i == axis) continue;
+                outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
+                outDim++;
             }
-            outDim++;
+            outIndexCalc ~= ";\n";
         }
-        
-        string outIndexCalc = "    uint out_idx = out_offset";
-        outDim = 0;
-        foreach (i; 0 .. rank)
-        {
-            if (i == axis) continue;
-            outIndexCalc ~= format!" + out_indices[%d] * out_stride%d"(outDim, outDim);
-            outDim++;
-        }
-        outIndexCalc ~= ";\n";
         
         string maxLoop = "    // Max over reduction axis\n";
         maxLoop ~= "    float max_val = -1.0 / 0.0;  // -infinity\n";
@@ -1106,8 +1134,9 @@ void main() {
             shader.setUniform(format!"in_stride%d"(i), cast(uint)input.strides[i]);
         }
         
-        // Dispatch: one thread per output element
-        const numWorkGroups = (output.totalSize() + 255) / 256;
+        // Dispatch: one thread per output element (at least 1 for scalar)
+        const size_t totalElems = output.totalSize() > 0 ? output.totalSize() : 1;
+        const numWorkGroups = (totalElems + 255) / 256;
         shader.dispatch(cast(uint)numWorkGroups);
     }
     
@@ -1166,8 +1195,9 @@ void main() {
             shader.setUniform(format!"in_stride%d"(i), cast(uint)input.strides[i]);
         }
         
-        // Dispatch: one thread per output element
-        const numWorkGroups = (output.totalSize() + 255) / 256;
+        // Dispatch: one thread per output element (at least 1 for scalar)
+        const size_t totalElems = output.totalSize() > 0 ? output.totalSize() : 1;
+        const numWorkGroups = (totalElems + 255) / 256;
         shader.dispatch(cast(uint)numWorkGroups);
     }
     
