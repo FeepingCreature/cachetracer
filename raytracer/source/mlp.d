@@ -324,8 +324,8 @@ class TwoStageMLP {
         auto squaredError = builder.mul(diff, diff);
         
         // Sum to get total loss (GPU-side reduction)
-        auto sumPerSample = builder.sum!1(squaredError);  // (batch, 3) -> (batch,)
-        auto totalLossNode = builder.sum!0(sumPerSample); // (batch,) -> (1,)
+        auto sumPerColor = builder.sum!0(squaredError);  // (batch, 3) -> (3,)
+        auto totalLossNode = builder.sum!0(sumPerColor); // (3,) -> (1,)
         
         auto eval = new Evaluator(backend, totalLossNode.node);
         auto lossView = eval.materialize();
