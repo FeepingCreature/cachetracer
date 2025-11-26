@@ -323,14 +323,15 @@ class TwoStageMLP {
         auto diff = builder.sub(pred, targetParam);
         auto squaredError = builder.mul(diff, diff);
         
-        auto eval = new Evaluator(backend, squaredError.node);
-        auto lossView = eval.materialize();
-        auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+        // Sum to get total loss (GPU-side reduction)
+        auto sumPerSample = builder.sum!1(squaredError);  // (batch, 3) -> (batch,)
+        auto totalLossNode = builder.sum!0(sumPerSample); // (batch,) -> (1,)
         
-        float totalLoss = 0.0f;
-        foreach (l; lossData)
-            totalLoss += l;
-        float avgLoss = totalLoss / lossData.length;
+        auto eval = new Evaluator(backend, totalLossNode.node);
+        auto lossView = eval.materialize();
+        auto lossData = cast(float[])backend.download(lossView.buffer, float.sizeof);
+        
+        float avgLoss = lossData[0] / (batchSize * 3);
         writefln!"Loss: %.6f"(avgLoss);
         
         eval.backward();
@@ -657,15 +658,15 @@ class SceneMLP {
         auto diff = builder.sub(pred, targetParam);
         auto squaredError = builder.mul(diff, diff);
         
-        auto eval = new Evaluator(backend, squaredError.node);
-        auto lossView = eval.materialize();
-        auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+        // Sum to get total loss (GPU-side reduction)
+        auto sumPerSample = builder.sum!1(squaredError);  // (batch, 3) -> (batch,)
+        auto totalLossNode = builder.sum!0(sumPerSample); // (batch,) -> (1,)
         
-        // Average the loss (MSE = mean squared error)
-        float totalLoss = 0.0f;
-        foreach (l; lossData)
-            totalLoss += l;
-        float avgLoss = totalLoss / lossData.length;
+        auto eval = new Evaluator(backend, totalLossNode.node);
+        auto lossView = eval.materialize();
+        auto lossData = cast(float[])backend.download(lossView.buffer, float.sizeof);
+        
+        float avgLoss = lossData[0] / (batchSize * 3);
         writefln!"Loss: %.6f"(avgLoss);
         eval.backward();
         
