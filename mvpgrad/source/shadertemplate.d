@@ -50,16 +50,18 @@ string processTemplate(string template_, Callback[string] callbacks)
         }
         
         // Check if %{ is at line start (only whitespace before it on this line)
-        // If so, absorb that leading whitespace
+        // If so, absorb that leading whitespace (will be prepended to content)
         auto lastNewline = before.retro.countUntil('\n');
         if (lastNewline < 0)
             lastNewline = before.length;  // No newline found, check from start
         
         string linePrefix = before[$ - lastNewline .. $];
+        string absorbedPrefix = "";
         if (linePrefix.all!(c => c == ' ' || c == '\t'))
         {
             // Absorb the leading whitespace - don't include it in output
             result ~= before[0 .. $ - lastNewline];
+            absorbedPrefix = linePrefix;
         }
         else
         {
@@ -108,14 +110,19 @@ string processTemplate(string template_, Callback[string] callbacks)
         string content = remaining[0 .. pos];
         remaining = remaining[pos + 2 .. $];
         
-        // If %} is followed by a newline, absorb it
+        // If %} is followed by a newline, absorb it (will be appended to content)
+        string absorbedSuffix = "";
         if (!remaining.empty && remaining[0] == '\n')
+        {
+            absorbedSuffix = "\n";
             remaining = remaining[1 .. $];
+        }
         
         if (name !in callbacks)
             throw new Exception("Unknown template callback: '" ~ name ~ "'");
         
-        result ~= callbacks[name](content, Callbacks(callbacks));
+        // Pass content with absorbed prefix and suffix to callback
+        result ~= callbacks[name](absorbedPrefix ~ content ~ absorbedSuffix, Callbacks(callbacks));
     }
     
     return result.data;
@@ -327,11 +334,11 @@ unittest
 
         // Strides
         %{for_dims uniform uint stride%{d%};%}
-    }.dedent.processTemplate([
+    }.processTemplate([
         "rank": val(rank),
         "for_dims": loop("d", 0, rank),
         "for_dims_1": loop("d", 1, rank),
-    ]).strip;
+    ]).dedent;
     
     result.should.be(q{
         // Uniforms
@@ -350,7 +357,7 @@ unittest
 {
     auto result = q{
         code
-            %{loop        item%{i%};%}
+            %{loop item%{i%};%}
         more
     }.dedent.processTemplate([
         "loop": loop("i", 0, 3)
@@ -358,9 +365,9 @@ unittest
     
     result.should.be(q{
         code
-                item0;
-                item1;
-                item2;
+            item0;
+            item1;
+            item2;
         more
     }.dedent);
 }
