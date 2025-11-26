@@ -435,9 +435,11 @@ class GLBackend : Backend
             shader.setUniform(format!"b_stride%d"(i), cast(uint)b.strides[i]);
         }
         
-        // Dispatch: one thread per output element
-        const totalOutputElements = output.totalSize();
-        const numWorkGroups = (totalOutputElements + 255) / 256;
+        // Dispatch: one thread per 4x4 output tile (64 threads per workgroup)
+        const size_t tiles_M = (M + 3) / 4;
+        const size_t tiles_N = (N + 3) / 4;
+        const size_t totalTiles = numBatches * tiles_M * tiles_N;
+        const numWorkGroups = (totalTiles + 63) / 64;
         shader.dispatch(cast(uint)numWorkGroups);
     }
     
@@ -975,6 +977,7 @@ void main() {
     
     /**
      * Generate GLSL shader for batched matrix multiplication.
+     * Uses 4x4 tiling with mat4 for hardware-accelerated matrix ops.
      */
     private string generateMatmulShader(size_t numBatchDims, size_t M, size_t K, size_t N)
     {
@@ -1001,12 +1004,12 @@ void main() {
             strideUniforms ~= format!"uniform uint b_stride%d;\n"(i);
         }
         
-        // Generate batch index calculation
+        // Generate batch index calculation (from tile index)
         string batchIndexCalc = "";
         if (numBatchDims > 0)
         {
-            batchIndexCalc = "    // Calculate batch indices\n";
-            batchIndexCalc ~= "    uint batch_idx = linear_idx / (M * N);\n";
+            batchIndexCalc = "    // Calculate batch indices from tile index\n";
+            batchIndexCalc ~= "    uint batch_idx = tile_idx / (tiles_M * tiles_N);\n";
             batchIndexCalc ~= "    uint batch_indices[" ~ numBatchDims.to!string ~ "];\n";
             batchIndexCalc ~= "    uint temp = batch_idx;\n";
             
@@ -1045,7 +1048,7 @@ void main() {
         size_t outColStride = numBatchDims + 1;
         
         return format!q{#version 430
-layout(local_size_x = 256) in;
+layout(local_size_x = 64) in;
 
 layout(std430, binding = 0) buffer Output { float data[]; } out_buf;
 layout(std430, binding = 1) buffer InputA { float data[]; } a_buf;
@@ -1055,27 +1058,81 @@ uniform uint M, K, N;
 uniform uint num_batches;
 uniform uint out_offset, a_offset, b_offset;
 %s%s
+
+// Load a 4x4 tile from A starting at (row, col)
+// mat4 is column-major: mat[col][row]
+// We load so that matA[k][r] = A[row+r, col+k]
+mat4 loadTileA(uint batch_offset, uint row, uint col, uint a_row_stride, uint a_col_stride) {
+    mat4 tile = mat4(0.0);
+    for (uint dk = 0; dk < 4; dk++) {
+        for (uint r = 0; r < 4; r++) {
+            uint i = row + r;
+            uint k = col + dk;
+            if (i < M && k < K) {
+                tile[dk][r] = a_buf.data[batch_offset + i * a_row_stride + k * a_col_stride];
+            }
+        }
+    }
+    return tile;
+}
+
+// Load a 4x4 tile from B starting at (row, col)
+// We load so that matB[c][k] = B[row+k, col+c]
+mat4 loadTileB(uint batch_offset, uint row, uint col, uint b_row_stride, uint b_col_stride) {
+    mat4 tile = mat4(0.0);
+    for (uint c = 0; c < 4; c++) {
+        for (uint dk = 0; dk < 4; dk++) {
+            uint k = row + dk;
+            uint j = col + c;
+            if (k < K && j < N) {
+                tile[c][dk] = b_buf.data[batch_offset + k * b_row_stride + j * b_col_stride];
+            }
+        }
+    }
+    return tile;
+}
+
 void main() {
-    uint linear_idx = gl_GlobalInvocationID.x;
-    uint total_elements = num_batches * M * N;
-    if (linear_idx >= total_elements) return;
+    uint tile_idx = gl_GlobalInvocationID.x;
+    
+    // Number of 4x4 tiles in output
+    uint tiles_M = (M + 3) / 4;
+    uint tiles_N = (N + 3) / 4;
+    uint total_tiles = num_batches * tiles_M * tiles_N;
+    
+    if (tile_idx >= total_tiles) return;
 
 %s
-    // Calculate matrix position within batch
-    uint matrix_idx = linear_idx %% (M * N);
-    uint i = matrix_idx / N;  // Row in output
-    uint j = matrix_idx %% N;  // Col in output
+    // Calculate tile position within batch
+    uint tile_in_batch = tile_idx %% (tiles_M * tiles_N);
+    uint tile_i = tile_in_batch / tiles_N;
+    uint tile_j = tile_in_batch %% tiles_N;
     
-    // Compute dot product: sum over k of a[i,k] * b[k,j]
-    float sum = 0.0;
-    for (uint k = 0; k < K; k++) {
-        uint a_idx = a_batch_offset + i * a_stride%d + k * a_stride%d;
-        uint b_idx = b_batch_offset + k * b_stride%d + j * b_stride%d;
-        sum += a_buf.data[a_idx] * b_buf.data[b_idx];
+    // Output tile position in elements
+    uint out_row = tile_i * 4;
+    uint out_col = tile_j * 4;
+    
+    // Accumulate result using mat4 multiplication
+    mat4 result = mat4(0.0);
+    
+    // Tile over K dimension in steps of 4
+    uint tiles_K = (K + 3) / 4;
+    for (uint tk = 0; tk < tiles_K; tk++) {
+        mat4 tileA = loadTileA(a_batch_offset, out_row, tk * 4, a_stride%d, a_stride%d);
+        mat4 tileB = loadTileB(b_batch_offset, tk * 4, out_col, b_stride%d, b_stride%d);
+        result += tileA * tileB;  // Hardware-accelerated 4x4 matmul
     }
     
-    uint out_idx = out_batch_offset + i * out_stride%d + j * out_stride%d;
-    out_buf.data[out_idx] = sum;
+    // Write result tile to output (with bounds checking for edge tiles)
+    for (uint c = 0; c < 4; c++) {
+        for (uint r = 0; r < 4; r++) {
+            uint i = out_row + r;
+            uint j = out_col + c;
+            if (i < M && j < N) {
+                out_buf.data[out_batch_offset + i * out_stride%d + j * out_stride%d] = result[c][r];
+            }
+        }
+    }
 }}(batchDimUniforms, strideUniforms, batchIndexCalc, 
    aRowStride, aColStride, bRowStride, bColStride, outRowStride, outColStride);
     }
