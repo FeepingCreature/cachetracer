@@ -16,6 +16,8 @@ import std.conv;
 import std.range;
 import std.string;
 
+version (unittest) import dshould;
+
 /// Callback receives content and current callbacks, returns replacement string.
 alias Callback = string delegate(string content, Callbacks callbacks);
 // Helper to break type cycle
@@ -295,30 +297,29 @@ unittest
 {
     size_t rank = 3;
     
-    Callbacks cb;
-    cb["rank"] = val(rank);
-    cb["for_dims"] = loop("d", 0, rank);
-    cb["for_dims_1"] = loop("d", 1, rank);  // Skip dim 0
-    cb["d"] = val(0);  // Will be overwritten by loop
+    auto result = q{
+        // Uniforms
+        %{for_dims_1 uniform uint dim%{d%};
+        %}
+        // Strides
+        %{for_dims uniform uint stride%{d%};
+        %}
+    }.dedent.processTemplate([
+        "rank": val(rank),
+        "for_dims": loop("d", 0, rank),
+        "for_dims_1": loop("d", 1, rank),
+    ]).strip;
     
-    auto result = processTemplate(q{
-// Uniforms
-%{for_dims_1 uniform uint dim%{d%};
-%}
-// Strides
-%{for_dims uniform uint stride%{d%};
-%}}, cb);
-    
-    assert(result == q{
-// Uniforms
-uniform uint dim1;
-uniform uint dim2;
+    result.should.be(q{
+        // Uniforms
+        uniform uint dim1;
+        uniform uint dim2;
 
-// Strides
-uniform uint stride0;
-uniform uint stride1;
-uniform uint stride2;
-}, "Got: " ~ result);
+        // Strides
+        uniform uint stride0;
+        uniform uint stride1;
+        uniform uint stride2;
+    }.dedent);
 }
 
 @("Skip in loop with closure")
