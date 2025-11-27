@@ -370,6 +370,29 @@ sgd.step([param1.node, param2.node]);
 sgd.zeroGrad([param1.node, param2.node]);
 ```
 
+### AdamW
+```d
+auto adamw = new AdamW(
+    backend,
+    lr: 0.001f,           // learning rate (default: 0.001)
+    beta1: 0.9f,          // first moment decay (default: 0.9)
+    beta2: 0.999f,        // second moment decay (default: 0.999)
+    eps: 1e-8f,           // numerical stability (default: 1e-8)
+    weightDecay: 0.01f    // L2 regularization (default: 0.01)
+);
+
+// Update parameters using Adam with decoupled weight decay
+adamw.step([param1.node, param2.node]);
+
+// Zero gradients
+adamw.zeroGrad([param1.node, param2.node]);
+
+// Reset optimizer state (clears momentum buffers)
+adamw.resetState();
+```
+
+AdamW maintains per-parameter state (first and second moment estimates) that is lazily initialized on first use. The `resetState()` method can be used to clear this state when starting fresh training.
+
 ## Backend Operations Reference
 
 All operations write to pre-allocated output buffers (in-place).
