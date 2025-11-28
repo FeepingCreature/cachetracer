@@ -341,6 +341,11 @@ class GLBackend : Backend
         dispatchElementwise("cos(in_a.data[in_a_idx])", output, [input]);
     }
     
+    void tanh(TensorView output, TensorView input)
+    {
+        dispatchElementwise("tanh(in_a.data[in_a_idx])", output, [input]);
+    }
+    
     // Binary operations
     void add(TensorView output, TensorView a, TensorView b)
     {

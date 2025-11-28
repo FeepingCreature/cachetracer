@@ -206,6 +206,13 @@ struct TypedBuilder
         return TypedNode!(T, Shapes)(node, input.dims);
     }
     
+    auto tanh(T, Shapes...)(TypedNode!(T, Shapes) input)
+    {
+        auto node = new TanhNode();
+        node.inputs = [input.node];
+        return TypedNode!(T, Shapes)(node, input.dims);
+    }
+    
     // Reduce operations - reduce along an axis, removing that dimension
     
     auto sum(size_t axis, T, Shapes...)(TypedNode!(T, Shapes) input)

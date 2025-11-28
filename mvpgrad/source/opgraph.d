@@ -380,6 +380,79 @@ class SinNode : OpNode  // output = sin(input)
     }
 }
 
+class TanhNode : OpNode  // output = tanh(input)
+{
+    override void forward(Backend backend, TensorView output, TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Tanh requires 1 input");
+        backend.tanh(output, inputValues[0]);
+    }
+    
+    override void backward(
+        Backend backend,
+        TensorView[] gradInputs,
+        TensorView gradOutput,
+        TensorView[] savedData
+    )
+    {
+        assert(gradInputs.length == 1, "Tanh has 1 input");
+        assert(savedData.length == 1, "Tanh needs saved output");
+        
+        // d/dx tanh(x) = 1 - tanh(x)^2
+        // savedData = [tanh(x)] (output)
+        
+        // Compute tanh(x)^2
+        auto tanhSquaredBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
+        auto tanhSquaredView = TensorView(
+            tanhSquaredBuffer,
+            savedData[0].dims,
+            savedData[0].strides,
+            0,
+            savedData[0].elementSize
+        );
+        backend.mul(tanhSquaredView, savedData[0], savedData[0]);
+        
+        // Compute 1 - tanh(x)^2
+        auto onesBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
+        auto onesView = TensorView(
+            onesBuffer,
+            savedData[0].dims,
+            savedData[0].strides,
+            0,
+            savedData[0].elementSize
+        );
+        float[] ones = new float[savedData[0].totalSize()];
+        ones[] = 1.0f;
+        backend.upload(onesBuffer, cast(const ubyte[])ones);
+        
+        auto derivBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
+        auto derivView = TensorView(
+            derivBuffer,
+            savedData[0].dims,
+            savedData[0].strides,
+            0,
+            savedData[0].elementSize
+        );
+        backend.sub(derivView, onesView, tanhSquaredView);
+        
+        // grad_input = grad_output * (1 - tanh(x)^2)
+        backend.mul(gradInputs[0], gradOutput, derivView);
+        
+        backend.free(tanhSquaredBuffer);
+        backend.free(onesBuffer);
+        backend.free(derivBuffer);
+    }
+    
+    override bool needsSavedInputs() { return false; }
+    override bool needsSavedOutput() { return true; }  // Need tanh(x) for backward
+    
+    override size_t[] outputShape(TensorView[] inputValues)
+    {
+        assert(inputValues.length == 1, "Tanh requires 1 input");
+        return inputValues[0].dims.dup;
+    }
+}
+
 class CosNode : OpNode  // output = cos(input)
 {
     override void forward(Backend backend, TensorView output, TensorView[] inputValues)

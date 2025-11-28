@@ -145,6 +145,7 @@ interface Backend
     void sqrt(TensorView output, TensorView input);
     void sin(TensorView output, TensorView input);
     void cos(TensorView output, TensorView input);
+    void tanh(TensorView output, TensorView input);
     
     // Binary operations (in-place write to output)
     void add(TensorView output, TensorView a, TensorView b);
@@ -382,6 +383,12 @@ class CPUBackend : Backend
     {
         import std.math : cos;
         unaryOp!(a => cos(a))(this, output, input);
+    }
+    
+    void tanh(TensorView output, TensorView input)
+    {
+        import std.math : tanh;
+        unaryOp!(a => tanh(a))(this, output, input);
     }
     
     /**

@@ -94,6 +94,7 @@ auto y = builder.sqrt(x);       // √x
 auto y = builder.sin(x);        // sin(x)
 auto y = builder.cos(x);        // cos(x)
 auto y = builder.sigmoid(x);    // 1/(1 + e^(-x))
+auto y = builder.tanh(x);       // tanh(x)
 ```
 
 ### Binary Operations
