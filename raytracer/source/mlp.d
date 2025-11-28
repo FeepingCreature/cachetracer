@@ -81,7 +81,17 @@ class TwoStageMLP {
         fine_b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
-        optimizer = new AdamW(backend, 0.001f);
+        // AdamW tuned for high-frequency features (checkerboard edges):
+        // - Higher lr (10x): Adam's adaptive scaling needs more headroom
+        // - Lower beta2 (0.99): Faster adaptation to changing gradient statistics
+        // - Zero weight decay: Small network doesn't need regularization
+        optimizer = new AdamW(backend, 
+            0.01f,   // lr (was 0.001)
+            0.9f,    // beta1 (default)
+            0.99f,   // beta2 (was 0.999 - faster forgetting)
+            1e-8f,   // eps (default)
+            0.0f     // weightDecay (was 0.01 - disable for sharp features)
+        );
     }
     
     void initializeWeights() {
