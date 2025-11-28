@@ -80,7 +80,7 @@ unittest
     foreach (epoch; 0 .. 10)
     {
         auto lossView = eval.materialize();
-        auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+        auto lossData = backend.downloadFloats(lossView);
         
         // Check for NaN/Inf
         foreach (l; lossData)
@@ -178,7 +178,7 @@ unittest
     eval.backward();
     
     // Now update with accumulated gradients
-    auto gradData = cast(float[])backend.download(w.node.grad.buffer, 2 * float.sizeof);
+    auto gradData = backend.downloadFloats(w.node.grad);
     
     // Gradients should be non-zero (accumulated from 3 samples)
     assert(abs(gradData[0]) > 0.0f, "Gradient should be accumulated");
@@ -188,7 +188,7 @@ unittest
     sgd.zeroGrad([w.node]);
     
     // After zeroing, gradients should be zero
-    gradData = cast(float[])backend.download(w.node.grad.buffer, 2 * float.sizeof);
+    gradData = backend.downloadFloats(w.node.grad);
     gradData[0].should.be(0.0f);
     gradData[1].should.be(0.0f);
     
@@ -214,7 +214,7 @@ unittest
     
     auto eval = new Evaluator(backend, square);
     auto result = eval.materialize();
-    auto resultData = cast(float[])backend.download(result.buffer, 3 * float.sizeof);
+    auto resultData = backend.downloadFloats(result);
     
     // Should not be NaN or Inf
     foreach (r; resultData)
@@ -224,7 +224,7 @@ unittest
     }
     
     eval.backward();
-    auto gradData = cast(float[])backend.download(aGradBuffer, 3 * float.sizeof);
+    auto gradData = backend.downloadFloats(aGradView);
     
     // Gradients should not be NaN or Inf
     foreach (g; gradData)
@@ -256,7 +256,7 @@ unittest
     
     auto eval = new Evaluator(backend, sqrtNode);
     auto result = eval.materialize();
-    auto resultData = cast(float[])backend.download(result.buffer, 3 * float.sizeof);
+    auto resultData = backend.downloadFloats(result);
     
     // Should not be NaN or Inf
     foreach (r; resultData)
@@ -266,7 +266,7 @@ unittest
     }
     
     eval.backward();
-    auto gradData = cast(float[])backend.download(aGradBuffer, 3 * float.sizeof);
+    auto gradData = backend.downloadFloats(aGradView);
     
     // Gradients should not be NaN or Inf
     foreach (g; gradData)
@@ -301,7 +301,7 @@ unittest
     eval.materialize();
     eval.backward();
     
-    auto gradData = cast(float[])backend.download(aGradBuffer, 3 * float.sizeof);
+    auto gradData = backend.downloadFloats(aGradView);
     gradData[0].should.be(0.0f);
     gradData[1].should.be(0.0f);
     gradData[2].should.be(1.0f);

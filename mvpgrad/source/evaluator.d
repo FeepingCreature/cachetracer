@@ -77,9 +77,6 @@ class Evaluator
         
         auto result = evaluateForward(root);
         
-        // Force materialization of the result
-        backend.materialize(result);
-        
         // Dump profiling info if requested
         dumpDotFile();
         
@@ -514,7 +511,7 @@ unittest
     auto evaluator = new Evaluator(backend, add);
     auto result = evaluator.materialize();
     
-    auto resultData = cast(float[])backend.download(result.buffer, 5 * float.sizeof);
+    auto resultData = backend.downloadFloats(result);
     resultData.should.equal([11.0f, 22.0f, 33.0f, 44.0f, 55.0f]);
 }
 
@@ -552,11 +549,10 @@ unittest
     evaluator.backward();
     
     // Check gradients (should be 1.0 for both inputs)
-    auto aGrad = cast(float[])backend.download(aGradBuffer, 5 * float.sizeof);
-    auto bGrad = cast(float[])backend.download(bGradBuffer, 5 * float.sizeof);
+    auto grads = backend.downloadFloats([aGradView, bGradView]);
     
-    aGrad.should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
-    bGrad.should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+    grads[0].should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
+    grads[1].should.equal([1.0f, 1.0f, 1.0f, 1.0f, 1.0f]);
 }
 
 @("Evaluator chain: (a * b) + c")
@@ -602,7 +598,7 @@ unittest
     auto evaluator = new Evaluator(backend, add);
     auto result = evaluator.materialize();
     
-    auto resultData = cast(float[])backend.download(result.buffer, 3 * float.sizeof);
+    auto resultData = backend.downloadFloats(result);
     // (2*5)+1=11, (3*6)+1=19, (4*7)+1=29
     resultData.should.equal([11.0f, 19.0f, 29.0f]);
     
@@ -613,11 +609,9 @@ unittest
     // d/da = b = [5, 6, 7]
     // d/db = a = [2, 3, 4]
     // d/dc = 1 = [1, 1, 1]
-    auto aGrad = cast(float[])backend.download(aGradBuffer, 3 * float.sizeof);
-    auto bGrad = cast(float[])backend.download(bGradBuffer, 3 * float.sizeof);
-    auto cGrad = cast(float[])backend.download(cGradBuffer, 3 * float.sizeof);
+    auto grads = backend.downloadFloats([aGradView, bGradView, cGradView]);
     
-    aGrad.should.equal([5.0f, 6.0f, 7.0f]);
-    bGrad.should.equal([2.0f, 3.0f, 4.0f]);
-    cGrad.should.equal([1.0f, 1.0f, 1.0f]);
+    grads[0].should.equal([5.0f, 6.0f, 7.0f]);
+    grads[1].should.equal([2.0f, 3.0f, 4.0f]);
+    grads[2].should.equal([1.0f, 1.0f, 1.0f]);
 }

@@ -18,7 +18,7 @@ import opgraph;
  */
 private float evalLoss(Backend backend, ParameterNode param, OpNode loss, size_t paramIdx, float value)
 {
-    auto data = cast(float[])backend.download(param.data.buffer, param.data.totalSize() * float.sizeof);
+    auto data = backend.downloadFloats(param.data);
     float original = data[paramIdx];
     
     data[paramIdx] = value;
@@ -26,7 +26,7 @@ private float evalLoss(Backend backend, ParameterNode param, OpNode loss, size_t
     
     auto eval = new Evaluator(backend, loss);
     auto lossView = eval.materialize();
-    auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+    auto lossData = backend.downloadFloats(lossView);
     
     float totalLoss = 0.0f;
     foreach (l; lossData) totalLoss += l;
@@ -62,7 +62,7 @@ float numericalGradient(Backend backend, ParameterNode param, OpNode loss, size_
     import std.math : abs, fmax;
     
     // Get original value
-    auto data = cast(float[])backend.download(param.data.buffer, param.data.totalSize() * float.sizeof);
+    auto data = backend.downloadFloats(param.data);
     float x = data[paramIdx];
     
     // Adaptive initial step size: h = cbrt(machine_epsilon) * max(1, |x|)

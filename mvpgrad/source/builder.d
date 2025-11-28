@@ -136,8 +136,8 @@ struct TypedBuilder
     
     T[] download(T, Shapes...)(TypedParameter!(T, Shapes) param)
     {
-        auto bytes = backend.download(param.node.data.buffer, param.node.data.totalSize() * T.sizeof);
-        return cast(T[])bytes;
+        static assert(is(T == float), "Only float supported for download");
+        return backend.downloadFloats(param.node.data);
     }
     
     // Binary operations - build graph nodes
@@ -394,7 +394,7 @@ unittest
     auto eval = new Evaluator(backend, result.node);
     auto output = eval.materialize();
     
-    auto resultData = cast(float[])backend.download(output.buffer, 5 * float.sizeof);
+    auto resultData = backend.downloadFloats(output);
     resultData.should.equal([22.0f, 44.0f, 66.0f, 88.0f, 110.0f]);
 }
 
@@ -459,7 +459,7 @@ unittest
     auto eval = new Evaluator(backend, result.node);
     auto output = eval.materialize();
     
-    auto resultData = cast(float[])backend.download(output.buffer, 12 * float.sizeof);
+    auto resultData = backend.downloadFloats(output);
     
     // Each row should have bias added
     resultData.should.equal([
@@ -500,7 +500,7 @@ unittest
     auto eval = new Evaluator(backend, result.node);
     auto output = eval.materialize();
     
-    auto resultData = cast(float[])backend.download(output.buffer, 8 * float.sizeof);
+    auto resultData = backend.downloadFloats(output);
     
     // Expected: [[1,2,3,10], [4,5,6,20]]
     resultData.should.equal([1.0f, 2.0f, 3.0f, 10.0f, 4.0f, 5.0f, 6.0f, 20.0f]);
@@ -529,7 +529,7 @@ unittest
     auto eval = new Evaluator(backend, result.node);
     auto output = eval.materialize();
     
-    auto resultData = cast(float[])backend.download(output.buffer, 3 * float.sizeof);
+    auto resultData = backend.downloadFloats(output);
     
     // Expected: [1+4, 2+5, 3+6] = [5, 7, 9]
     resultData.should.equal([5.0f, 7.0f, 9.0f]);
@@ -558,7 +558,7 @@ unittest
     auto eval = new Evaluator(backend, result.node);
     auto output = eval.materialize();
     
-    auto resultData = cast(float[])backend.download(output.buffer, 2 * float.sizeof);
+    auto resultData = backend.downloadFloats(output);
     
     // Expected: [max(1,5,3), max(4,2,6)] = [5, 6]
     resultData.should.equal([5.0f, 6.0f]);

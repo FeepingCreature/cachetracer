@@ -73,12 +73,12 @@ struct TestParam
     
     float[] downloadData(Backend backend)
     {
-        return cast(float[])backend.download(dataBuffer, dataView.totalSize() * float.sizeof);
+        return backend.downloadFloats(dataView);
     }
     
     float[] downloadGrad(Backend backend)
     {
-        return cast(float[])backend.download(gradBuffer, gradView.totalSize() * float.sizeof);
+        return backend.downloadFloats(gradView);
     }
 }
 
@@ -111,7 +111,7 @@ struct TestOutput
     
     float[] download(Backend backend)
     {
-        return cast(float[])backend.download(buffer, view.totalSize() * float.sizeof);
+        return backend.downloadFloats(view);
     }
 }
 
@@ -177,7 +177,7 @@ struct TestTensor
     
     float[] download(Backend backend)
     {
-        return cast(float[])backend.download(buffer, view.totalSize() * float.sizeof);
+        return backend.downloadFloats(view);
     }
 }
 

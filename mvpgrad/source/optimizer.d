@@ -38,7 +38,7 @@ class SGD : Optimizer  // param -= learningRate * grad
             );
             
             // Scale gradient by learning rate
-            auto gradData = cast(float*)backend.download(param.grad.buffer, param.grad.totalSize() * float.sizeof).ptr;
+            auto gradData = backend.downloadFloats(param.grad).ptr;
             float[] scaledData = new float[param.grad.totalSize()];
             foreach (i; 0 .. param.grad.totalSize())
             {
@@ -124,10 +124,11 @@ class AdamW : Optimizer
             size_t totalSize = param.grad.totalSize();
             
             // Download current values
-            auto gradData = cast(float[])backend.download(param.grad.buffer, totalSize * float.sizeof);
-            auto paramData = cast(float[])backend.download(param.data.buffer, totalSize * float.sizeof);
-            auto mData = cast(float[])backend.download(mView.buffer, totalSize * float.sizeof);
-            auto vData = cast(float[])backend.download(vView.buffer, totalSize * float.sizeof);
+            auto allData = backend.downloadFloats([param.grad, param.data, mView, vView]);
+            auto gradData = allData[0];
+            auto paramData = allData[1];
+            auto mData = allData[2];
+            auto vData = allData[3];
             
             // AdamW update (performed element-wise)
             foreach (i; 0 .. totalSize)
@@ -246,7 +247,7 @@ unittest
     // update = stepSize * m / (sqrt(vHat) + eps) ≈ m / sqrt(vHat) = [0.1, 0.1, 0.1]
     // new_param ≈ [0.9, 1.9, 2.9]
     
-    auto result = cast(float[])backend.download(dataBuffer, 3 * float.sizeof);
+    auto result = backend.downloadFloats(dataView);
     
     // Values should have decreased (moved in direction of negative gradient)
     result[0].should.be.approximately(0.9f, error=0.01);
@@ -255,7 +256,7 @@ unittest
     
     // Zero gradient
     optimizer.zeroGrad([param]);
-    auto grad = cast(float[])backend.download(gradBuffer, 3 * float.sizeof);
+    auto grad = backend.downloadFloats(gradView);
     grad.should.equal([0.0f, 0.0f, 0.0f]);
     
     // Cleanup
@@ -290,7 +291,7 @@ unittest
     
     // Weight decay: param -= lr * weightDecay * param = 10 - 0.1 * 0.1 * 10 = 10 - 0.1 = 9.9
     // (Adam update with zero gradient is also zero)
-    auto result = cast(float[])backend.download(dataBuffer, 2 * float.sizeof);
+    auto result = backend.downloadFloats(dataView);
     
     result[0].should.be.approximately(9.9f, error=0.01);
     result[1].should.be.approximately(9.9f, error=0.01);
@@ -325,18 +326,18 @@ unittest
     optimizer.step([param]);
     
     // Check updated values: [1.0 - 0.1*0.1, 2.0 - 0.1*0.2, 3.0 - 0.1*0.3]
-    auto result = cast(float[])backend.download(dataBuffer, 3 * float.sizeof);
+    auto result = backend.downloadFloats(dataView);
     result[0].should.be.approximately(0.99f, error=1e-5);
     result[1].should.be.approximately(1.98f, error=1e-5);
     result[2].should.be.approximately(2.97f, error=1e-5);
     
     // Check gradient is still there (not zeroed)
-    auto grad = cast(float[])backend.download(gradBuffer, 3 * float.sizeof);
+    auto grad = backend.downloadFloats(gradView);
     grad.should.equal([0.1f, 0.2f, 0.3f]);
     
     // Zero gradient
     optimizer.zeroGrad([param]);
-    grad = cast(float[])backend.download(gradBuffer, 3 * float.sizeof);
+    grad = backend.downloadFloats(gradView);
     grad.should.equal([0.0f, 0.0f, 0.0f]);
     
     backend.free(dataBuffer);

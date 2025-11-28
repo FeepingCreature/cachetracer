@@ -86,7 +86,7 @@ static foreach (backendName; ["CPU", "GL"])
         {
             // Forward pass
             auto lossView = eval.materialize();
-            auto lossData = cast(float[])backend.download(lossView.buffer, lossView.totalSize() * float.sizeof);
+            auto lossData = backend.downloadFloats(lossView);
             float totalLoss = 0.0f;
             foreach (l; lossData)
                 totalLoss += l;
@@ -118,7 +118,7 @@ static foreach (backendName; ["CPU", "GL"])
 
         auto eval_test = new Evaluator(backend, pred_test.node);
         auto predView = eval_test.materialize();
-        auto predictions = cast(float[])backend.download(predView.buffer, 4 * float.sizeof);
+        auto predictions = backend.downloadFloats(predView);
 
         writeln("  Predictions:");
         writeln("    [0, 0] -> ", predictions[0], " (expected ~0)");

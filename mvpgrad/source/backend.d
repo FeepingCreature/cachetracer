@@ -114,23 +114,96 @@ interface Backend
     }
 
     /**
-     * Download data from a buffer.
-     */
-    ubyte[] download(BufferID buffer, size_t bytes);
-    
-    /**
-     * Materialize all pending operations affecting this tensor.
+     * Download data from multiple buffers.
      * 
-     * For CPU backend: No-op (operations are immediate).
-     * For GPU backend: Flushes and executes all pending compute shaders
-     * that were waiting for fusion opportunities.
+     * This is the synchronization point - all pending operations affecting
+     * these buffers must complete before data is returned.
+     * 
+     * For CPU backend: Operations are immediate, just copies data.
+     * For GPU backend: Flushes and executes all pending compute shaders,
+     * then downloads results.
+     * 
+     * Params:
+     *   buffers = Array of buffer IDs to download
+     *   byteCounts = Array of byte counts for each buffer
+     * 
+     * Returns: Array of byte arrays, one per buffer
      */
-    void materialize(TensorView view);
+    ubyte[][] download(BufferID[] buffers, size_t[] byteCounts);
     
     /**
      * Fill buffer with zeros (in-place).
      */
     void zero(TensorView view);
+    
+    /**
+     * Allocate a new contiguous tensor with the given dimensions.
+     * Returns a TensorView with contiguous strides.
+     */
+    final TensorView allocateTensor(size_t[] dims, size_t elementSize = float.sizeof)
+    {
+        // Calculate total size
+        size_t totalSize = 1;
+        foreach (dim; dims)
+            totalSize *= dim;
+        
+        auto buffer = allocate(totalSize * elementSize);
+        
+        // Calculate contiguous strides
+        size_t[] strides = new size_t[dims.length];
+        if (dims.length > 0)
+        {
+            strides[$ - 1] = 1;
+            foreach_reverse (i; 0 .. dims.length - 1)
+                strides[i] = strides[i + 1] * dims[i + 1];
+        }
+        
+        return TensorView(
+            buffer,
+            dims.idup,
+            strides.idup,
+            0,
+            elementSize
+        );
+    }
+    
+    /**
+     * Download multiple tensor views as float arrays.
+     * This is the main synchronization point for getting data back from the backend.
+     */
+    final float[][] downloadFloats(TensorView[] views)
+    {
+        // Build buffer and size arrays
+        BufferID[] buffers = new BufferID[views.length];
+        size_t[] byteCounts = new size_t[views.length];
+        
+        foreach (i, view; views)
+        {
+            buffers[i] = view.buffer;
+            byteCounts[i] = view.totalSize() * view.elementSize;
+        }
+        
+        // Download all at once
+        ubyte[][] rawData = download(buffers, byteCounts);
+        
+        // Convert to float arrays
+        float[][] result = new float[][views.length];
+        foreach (i, raw; rawData)
+        {
+            result[i] = cast(float[])raw;
+        }
+        
+        return result;
+    }
+    
+    /**
+     * Download a single tensor view as a float array.
+     * Convenience wrapper around downloadFloats.
+     */
+    final float[] downloadFloats(TensorView view)
+    {
+        return downloadFloats([view])[0];
+    }
     
     /**
      * Allocate a new contiguous buffer with the same shape as the reference.
@@ -302,16 +375,18 @@ class CPUBackend : Backend
         buffers[buffer.id][0 .. data.length] = data[];
     }
     
-    ubyte[] download(BufferID buffer, size_t bytes)
+    ubyte[][] download(BufferID[] bufferIds, size_t[] byteCounts)
     {
-        assert(buffer.id < buffers.length);
-        assert(buffers[buffer.id].length >= bytes);
-        return buffers[buffer.id][0 .. bytes].dup;
-    }
-    
-    void materialize(TensorView view)
-    {
-        // CPU backend executes immediately - nothing to do
+        assert(bufferIds.length == byteCounts.length);
+        
+        ubyte[][] results = new ubyte[][bufferIds.length];
+        foreach (i, bufferId; bufferIds)
+        {
+            assert(bufferId.id < buffers.length);
+            assert(buffers[bufferId.id].length >= byteCounts[i]);
+            results[i] = buffers[bufferId.id][0 .. byteCounts[i]].dup;
+        }
+        return results;
     }
     
     void zero(TensorView view)

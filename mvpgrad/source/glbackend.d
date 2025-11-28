@@ -192,28 +192,30 @@ class GLBackend : Backend
         context.checkError();
     }
     
-    ubyte[] download(BufferID buffer, size_t bytes)
+    ubyte[][] download(BufferID[] bufferIds, size_t[] byteCounts)
     {
         import gl;
         
-        assert(buffer.id in bufferMap);
-        GLuint glBuffer = bufferMap[buffer.id];
+        assert(bufferIds.length == byteCounts.length);
         
-        ubyte[] result = new ubyte[bytes];
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, glBuffer);
-        glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, result.ptr);
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-        context.checkError();
-        
-        return result;
-    }
-    
-    void materialize(TensorView view)
-    {
-        import gl;
-        // Ensure all pending GPU operations complete
+        // Synchronization point - ensure all pending GPU operations complete
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
         context.checkError();
+        
+        ubyte[][] results = new ubyte[][bufferIds.length];
+        foreach (i, bufferId; bufferIds)
+        {
+            assert(bufferId.id in bufferMap);
+            GLuint glBuffer = bufferMap[bufferId.id];
+            
+            results[i] = new ubyte[byteCounts[i]];
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, glBuffer);
+            glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, byteCounts[i], results[i].ptr);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+            context.checkError();
+        }
+        
+        return results;
     }
     
     void zero(TensorView view)
