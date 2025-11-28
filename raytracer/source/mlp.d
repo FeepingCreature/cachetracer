@@ -241,7 +241,7 @@ class TwoStageMLP {
         auto state = builder.matmul(a2, coarse_w3);
         auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b3, batchSize);
         auto stateBias = builder.add(state, b3_broadcast);
-        return builder.sigmoid(stateBias);  // Bound state to [0,1] for stable fine MLP training
+        return builder.tanh(stateBias);  // Bound state to [-1,1] matching pos_enc scale
     }
     
     /**
@@ -340,7 +340,7 @@ class TwoStageMLP {
         
         auto eval = new Evaluator(backend, totalLossNode.node);
         auto lossView = eval.materialize();
-        auto lossData = cast(float[])backend.download(lossView.buffer, float.sizeof);
+        auto lossData = backend.downloadFloats(lossView);
         
         float avgLoss = lossData[0] / (batchSize * 3);
         writefln!"Loss: %.6f"(avgLoss);
@@ -376,9 +376,9 @@ class TwoStageMLP {
         auto eval = new Evaluator(backend, state.node);
         auto resultView = eval.materialize();
         
-        auto bytes = backend.download(resultView.buffer, batchSize * stateSize * float.sizeof);
+        auto result = backend.downloadFloats(resultView);
         eval.cleanup();
-        return cast(float[])bytes;
+        return result;
     }
     
     /**
@@ -418,9 +418,9 @@ class TwoStageMLP {
         auto eval = new Evaluator(backend, pred.node);
         auto resultView = eval.materialize();
         
-        auto bytes = backend.download(resultView.buffer, batchSize * 3 * float.sizeof);
+        auto result = backend.downloadFloats(resultView);
         eval.cleanup();
-        return cast(float[])bytes;
+        return result;
     }
     
     /**

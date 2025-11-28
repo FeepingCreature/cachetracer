@@ -79,13 +79,13 @@ void coarseMLP(float posEnc[36], out float state[8]) {
         h2[i] = max(0.0, sum);  // ReLU
     }
     
-    // Layer 3: 128 → 8 (sigmoid to bound state to [0,1] for stable fine MLP training)
+    // Layer 3: 128 → 8 (tanh to bound state to [-1,1] matching pos_enc scale)
     for (int i = 0; i < 8; i++) {
         float sum = coarse_b3.data[i];
         for (int j = 0; j < 128; j++) {
             sum += h2[j] * coarse_w3.data[j * 8 + i];
         }
-        state[i] = 1.0 / (1.0 + exp(-sum));  // Sigmoid bounds state to [0,1]
+        state[i] = tanh(sum);  // Tanh bounds state to [-1,1]
     }
 }
 
