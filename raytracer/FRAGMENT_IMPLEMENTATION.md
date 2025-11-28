@@ -129,15 +129,16 @@ void positionalEncoding(vec3 pos, out float encoded[36]) {
 }
 ```
 
-### Step 4: Read Hit Positions from CPU Raymarching
+### Step 4: Read Hit Positions from CPU Ray Tracing
 
-**IMPORTANT DESIGN DECISION:** Raymarching is done on CPU, not in shaders!
+**IMPORTANT DESIGN DECISION:** Ray tracing is done on CPU, not in shaders!
 
-**Why CPU raymarching?**
-- Enables sophisticated algorithms (recursive cone tracing, path tracing)
+**Why CPU ray tracing?**
+- Enables sophisticated algorithms (recursive path tracing)
 - Full D language features available (no shader constraints)
 - Easier debugging and experimentation
 - GPU focuses on what it's good at: MLP evaluation
+- Direct ray-object intersection is O(1) per primitive (no iterative SDF)
 
 See [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) for full rationale.
 
@@ -158,11 +159,11 @@ void main() {
 **CPU side:**
 
 ```d
-// Raymarch all pixels on CPU
+// Trace all pixels on CPU (analytical ray-object intersection)
 float[] hitPositions = new float[width * height * 3];
 foreach (y; 0 .. height) {
     foreach (x; 0 .. width) {
-        Vec3 hitPos = raymarchPixel(scene, camera, x, y);  // CPU algorithm
+        Vec3 hitPos = tracePixel(scene, camera, x, y);  // Direct intersection
         int idx = (y * width + x) * 3;
         hitPositions[idx + 0] = hitPos.x;
         hitPositions[idx + 1] = hitPos.y;
@@ -252,7 +253,7 @@ Training Loop (async thread):
   Upload new weights to uniforms
   
 Render Loop (main thread):
-  CPU: Raymarch all pixels → hit positions
+  CPU: Trace all pixels (analytical intersection) → hit positions
   ↓
   Upload hit positions to texture
   ↓
@@ -266,13 +267,13 @@ Render Loop (main thread):
   ↓
   Fragment shader per pixel:
     - Sample state (nearest from coarse tile)
-    - Read hit position (from CPU raymarch texture)
+    - Read hit position (from CPU trace texture)
     - Pos encode at exact hit position
     - MLP forward: [state, posEnc] → RGB
     - Output RGB
 ```
 
-**Key insight:** CPU computes geometry (ray hits), GPU computes appearance (learned colors).
+**Key insight:** CPU computes geometry (ray hits via analytical intersection), GPU computes appearance (learned colors).
 
 ## Performance Expectations
 
@@ -310,10 +311,10 @@ Display
 
 ## Potential Optimizations
 
-- **Skip raymarch in fragments**: Pass hit distance from coarse pass, only raymarch if distance changed significantly
-- **Hierarchical raymarch**: Use coarse SDF as initial guess
+- **BVH acceleration**: For complex scenes, use bounding volume hierarchy
 - **Shader caching**: Pre-compile shaders, don't rebuild each frame
 - **Weight quantization**: Use fp16 weights if precision allows
+- **Parallel CPU tracing**: Use D's `std.parallelism` for ray tracing
 
 ## Comparison to Current Approach
 

@@ -12,7 +12,7 @@ import builder;
 import symbolic;
 import evaluator;
 import optimizer;
-import scene;
+import scene : Scene, Ray, HitInfo;
 import camera;
 import gl;
 
@@ -58,7 +58,7 @@ class TwoStageMLP {
     typeof(builder.parameter!(float, v32, v3)([32, 3], true)) fine_w3;
     typeof(builder.parameter!(float, v3)([3], true)) fine_b3;
     
-    AdamW optimizer;
+    SGD optimizer;
     
     this(Backend backend) {
         this.backend = backend;
@@ -81,7 +81,7 @@ class TwoStageMLP {
         fine_b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
-        optimizer = new AdamW(backend, 0.001f);
+        optimizer = new SGD(backend, 0.001f);
     }
     
     void initializeWeights() {
@@ -437,272 +437,6 @@ class TwoStageMLP {
 }
 
 /**
- * Original single-stage MLP (kept for backwards compatibility)
- */
-class SceneMLP {
-    Backend backend;
-    TypedBuilder builder;
-    
-    // Positional encoding: L frequency levels, 2 features (sin/cos) per level per dimension
-    enum L = 6;  // Frequency levels: 2^0, 2^1, ..., 2^5
-    enum posEncSize = 3 * 2 * L;  // 3 input dims * 2 (sin/cos) * L levels = 36
-    
-    // Network: 36 (pos enc) -> 128 -> 128 -> 128 -> 3 (rgb)
-    enum v36 = value(posEncSize);  // positional encoding features
-    enum v3 = value(3);            // output: rgb
-    enum v128 = value(128);        // hidden
-    enum vBatch = value("batch");
-    
-    // Parameters
-    typeof(builder.parameter!(float, v36, v128)([posEncSize, 128], true)) w1;
-    typeof(builder.parameter!(float, v128)([128], true)) b1;
-    typeof(builder.parameter!(float, v128, v128)([128, 128], true)) w2;
-    typeof(builder.parameter!(float, v128)([128], true)) b2;
-    typeof(builder.parameter!(float, v128, v128)([128, 128], true)) w3;
-    typeof(builder.parameter!(float, v128)([128], true)) b3;
-    typeof(builder.parameter!(float, v128, v3)([128, 3], true)) w4;
-    typeof(builder.parameter!(float, v3)([3], true)) b4;
-    
-    AdamW optimizer;
-    
-    this(Backend backend) {
-        this.backend = backend;
-        this.builder = TypedBuilder(backend);
-        
-        // Initialize parameters
-        w1 = builder.parameter!(float, v36, v128)([posEncSize, 128], true);
-        b1 = builder.parameter!(float, v128)([128], true);
-        w2 = builder.parameter!(float, v128, v128)([128, 128], true);
-        b2 = builder.parameter!(float, v128)([128], true);
-        w3 = builder.parameter!(float, v128, v128)([128, 128], true);
-        b3 = builder.parameter!(float, v128)([128], true);
-        w4 = builder.parameter!(float, v128, v3)([128, 3], true);
-        b4 = builder.parameter!(float, v3)([3], true);
-        
-        initializeWeights();
-        optimizer = new AdamW(backend, 0.0005f);  // Increased learning rate
-    }
-    
-    void initializeWeights() {
-        import std.random : uniform;
-        import std.array : array;
-        import std.range : generate, take;
-        
-        auto genWeights(size_t n) {
-            return generate!(() => uniform(-0.1f, 0.1f)).take(n).array;
-        }
-        
-        builder.upload(w1, genWeights(posEncSize * 128));
-        builder.upload(b1, genWeights(128));
-        builder.upload(w2, genWeights(128 * 128));
-        builder.upload(b2, genWeights(128));
-        builder.upload(w3, genWeights(128 * 128));
-        builder.upload(b3, genWeights(128));
-        builder.upload(w4, genWeights(128 * 3));
-        builder.upload(b4, genWeights(3));
-    }
-    
-    /**
-     * Split positions into separate x, y, z arrays (CPU preprocessing)
-     */
-    static void splitPositions(float[] positions, size_t batchSize, 
-                               out float[] xCoords, out float[] yCoords, out float[] zCoords) {
-        xCoords.length = batchSize;
-        yCoords.length = batchSize;
-        zCoords.length = batchSize;
-        
-        foreach (i; 0 .. batchSize) {
-            xCoords[i] = positions[i * 3 + 0];
-            yCoords[i] = positions[i * 3 + 1];
-            zCoords[i] = positions[i * 3 + 2];
-        }
-    }
-    
-    /**
-     * Apply positional encoding using GPU sin/cos operations
-     * Input: separate x, y, z coordinate tensors (batch, 1) each
-     * Output: encoded positions (batch, 36)
-     * 
-     * Uses compile-time recursion - each function call has its own inferred type
-     */
-    auto buildPositionalEncodingGPU(XType, YType, ZType)(
-        XType xCoords, YType yCoords, ZType zCoords, size_t batchSize
-    ) {
-        import std.math : PI;
-        
-        // Helper to create sin and cos features for a coordinate at a frequency level
-        auto makeFeatures(CoordType)(CoordType coords, int level) {
-            float freq = (1 << level) * PI;
-            auto freqScalar = builder.parameter!(float, value(1))([1], false);
-            builder.upload(freqScalar, [freq]);
-            auto freqVec = builder.broadcast!(float, 0, vBatch)(freqScalar, batchSize);
-            auto scaled = builder.mul(coords, freqVec);
-            
-            struct Features {
-                typeof(builder.sin(scaled)) sin;
-                typeof(builder.cos(scaled)) cos;
-            }
-            return Features(builder.sin(scaled), builder.cos(scaled));
-        }
-        
-        // Compile-time recursive functions to build encoding
-        auto appendXCoordFeatures(size_t level)() {
-            static if (level == 0) {
-                // Base case: sin and cos for X level 0
-                auto feat = makeFeatures(xCoords, 0);
-                return builder.concat!1(feat.sin, feat.cos);
-            } else static if (level < L) {
-                auto prev = appendXCoordFeatures!(level - 1)();
-                auto feat = makeFeatures(xCoords, level);
-                auto withSin = builder.concat!1(prev, feat.sin);
-                auto withCos = builder.concat!1(withSin, feat.cos);
-                return withCos;
-            } else {
-                // Done with X, move to Y
-                return appendYCoordFeatures!0();
-            }
-        }
-        
-        auto appendYCoordFeatures(size_t level)() {
-            static if (level == 0) {
-                // Get end of X chain, add Y level 0
-                auto prev = appendXCoordFeatures!(L - 1)();
-                auto feat = makeFeatures(yCoords, 0);
-                auto withSin = builder.concat!1(prev, feat.sin);
-                auto withCos = builder.concat!1(withSin, feat.cos);
-                return withCos;
-            } else static if (level < L) {
-                auto prev = appendYCoordFeatures!(level - 1)();
-                auto feat = makeFeatures(yCoords, level);
-                auto withSin = builder.concat!1(prev, feat.sin);
-                auto withCos = builder.concat!1(withSin, feat.cos);
-                return withCos;
-            } else {
-                // Done with Y, move to Z
-                return appendZCoordFeatures!0();
-            }
-        }
-        
-        auto appendZCoordFeatures(size_t level)() {
-            static if (level == 0) {
-                // Get end of Y chain, add Z level 0
-                auto prev = appendYCoordFeatures!(L - 1)();
-                auto feat = makeFeatures(zCoords, 0);
-                auto withSin = builder.concat!1(prev, feat.sin);
-                auto withCos = builder.concat!1(withSin, feat.cos);
-                return withCos;
-            } else static if (level < L) {
-                auto prev = appendZCoordFeatures!(level - 1)();
-                auto feat = makeFeatures(zCoords, level);
-                auto withSin = builder.concat!1(prev, feat.sin);
-                auto withCos = builder.concat!1(withSin, feat.cos);
-                return withCos;
-            } else {
-                static assert(false, "Should not reach here");
-            }
-        }
-        
-        // Start the recursion at the end: Z level L-1 
-        return appendZCoordFeatures!(L - 1)();
-    }
-    
-    // Forward pass
-    auto forward(Input)(Input positions, size_t batchSize) {
-        // positions is already positionally encoded (batch, 36)
-        auto h1 = builder.matmul(positions, w1);
-        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(b1, batchSize);
-        auto h1b = builder.add(h1, b1_broadcast);
-        auto a1 = builder.relu(h1b);
-        
-        auto h2 = builder.matmul(a1, w2);
-        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(b2, batchSize);
-        auto h2b = builder.add(h2, b2_broadcast);
-        auto a2 = builder.relu(h2b);
-        
-        auto h3 = builder.matmul(a2, w3);
-        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(b3, batchSize);
-        auto h3b = builder.add(h3, b3_broadcast);
-        auto a3 = builder.relu(h3b);
-        
-        auto output = builder.matmul(a3, w4);
-        auto b4_broadcast = builder.broadcast!(float, 0, vBatch)(b4, batchSize);
-        auto outputBias = builder.add(output, b4_broadcast);
-        
-        // Sigmoid activation to clamp output to [0, 1] range (RGB colors)
-        return builder.sigmoid(outputBias);
-    }
-    
-    // Train on samples: positions (N, 3) -> targets (N, 3)
-    void train(float[] positions, float[] targets, size_t batchSize) {
-        import std.algorithm : map;
-        import std.range : iota;
-        import std.array : array;
-        
-        // Split positions and build encoding on GPU
-        float[] xCoords, yCoords, zCoords;
-        splitPositions(positions, batchSize, xCoords, yCoords, zCoords);
-        
-        auto xParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
-        auto yParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
-        auto zParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
-        builder.upload(xParam, xCoords);
-        builder.upload(yParam, yCoords);
-        builder.upload(zParam, zCoords);
-        
-        auto encoded = buildPositionalEncodingGPU(xParam, yParam, zParam, batchSize);
-        
-        auto targetParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
-        builder.upload(targetParam, targets);
-        
-        auto pred = forward(encoded, batchSize);
-        auto diff = builder.sub(pred, targetParam);
-        auto squaredError = builder.mul(diff, diff);
-        
-        // Sum to get total loss (GPU-side reduction)
-        auto sumPerSample = builder.sum!1(squaredError);  // (batch, 3) -> (batch,)
-        auto totalLossNode = builder.sum!0(sumPerSample); // (batch,) -> (1,)
-        
-        auto eval = new Evaluator(backend, totalLossNode.node);
-        auto lossView = eval.materialize();
-        auto lossData = cast(float[])backend.download(lossView.buffer, float.sizeof);
-        
-        float avgLoss = lossData[0] / (batchSize * 3);
-        writefln!"Loss: %.6f"(avgLoss);
-        eval.backward();
-        
-        optimizer.step([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node, w4.node, b4.node]);
-        optimizer.zeroGrad([w1.node, b1.node, w2.node, b2.node, w3.node, b3.node, w4.node, b4.node]);
-        eval.cleanup();
-    }
-    
-    // Batch prediction - main interface
-    // Input: flat array [x1,y1,z1, x2,y2,z2, ...]
-    // Output: flat array [r1,g1,b1, r2,g2,b2, ...]
-    float[] predictBatch(float[] positions, size_t batchSize) {
-        // Split positions and build encoding on GPU
-        float[] xCoords, yCoords, zCoords;
-        splitPositions(positions, batchSize, xCoords, yCoords, zCoords);
-        
-        auto xParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
-        auto yParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
-        auto zParam = builder.parameter!(float, vBatch, value(1))([batchSize, 1], false);
-        builder.upload(xParam, xCoords);
-        builder.upload(yParam, yCoords);
-        builder.upload(zParam, zCoords);
-        
-        auto encoded = buildPositionalEncodingGPU(xParam, yParam, zParam, batchSize);
-        auto pred = forward(encoded, batchSize);
-        auto eval = new Evaluator(backend, pred.node);
-        auto resultView = eval.materialize();
-        
-        // Download from the materialized buffer (batch x 3 floats)
-        auto bytes = backend.download(resultView.buffer, batchSize * 3 * float.sizeof);
-        eval.cleanup();
-        return cast(float[])bytes;
-    }
-}
-
-/**
  * Generate training samples at ray hit points from current camera
  * Only samples surface colors - CPU handles raymarching
  */
@@ -747,21 +481,18 @@ struct TrainingSampler {
             
             Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
             
-            // CPU raymarch to find hit point
-            float t = raymarch(groundTruth, ro, rd);
+            // CPU ray trace to find hit point
+            HitInfo hit = traceRay(groundTruth, ro, rd);
             
-            if (t > 0.0f) {
+            if (hit.hit) {
                 // Hit - sample color at surface
-                Vec3 hitPos = ro + rd * t;
-                Vec3 color = groundTruth.color(hitPos);
+                positions[i * 3 + 0] = hit.point.x;
+                positions[i * 3 + 1] = hit.point.y;
+                positions[i * 3 + 2] = hit.point.z;
                 
-                positions[i * 3 + 0] = hitPos.x;
-                positions[i * 3 + 1] = hitPos.y;
-                positions[i * 3 + 2] = hitPos.z;
-                
-                targets[i * 3 + 0] = color.x;
-                targets[i * 3 + 1] = color.y;
-                targets[i * 3 + 2] = color.z;
+                targets[i * 3 + 0] = hit.color.x;
+                targets[i * 3 + 1] = hit.color.y;
+                targets[i * 3 + 2] = hit.color.z;
             } else {
                 // Miss - sample sky color at far point
                 Vec3 farPos = ro + rd * 100.0f;
@@ -779,21 +510,9 @@ struct TrainingSampler {
     }
     
     /**
-     * CPU raymarch using ground truth SDF
+     * CPU ray trace using analytical intersection
      */
-    private static float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
-        float t = 0.0f;
-        
-        foreach (_; 0 .. 100) {
-            Vec3 p = ro + rd * t;
-            float d = scene.sdf(p);
-            
-            if (d < 0.001f) return t;
-            if (t > maxDist) break;
-            
-            t += d;
-        }
-        
-        return -1.0f;  // No hit
+    private static HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+        return scene.trace(Ray(ro, rd), 0.001f, maxDist);
     }
 }

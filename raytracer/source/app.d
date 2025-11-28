@@ -20,7 +20,7 @@ import gl;
 
 // Local modules
 import vec3;
-import scene;
+import scene : Scene, Plane, Sphere, Ray, HitInfo;
 import camera;
 import mlp;
 import backend;
@@ -161,22 +161,11 @@ class TrainingThread : Thread {
 }
 
 /**
- * CPU raymarcher - sphere traces the scene
+ * CPU ray tracer - analytical intersection
  */
-float raymarch(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
-    float t = 0.0f;
-    
-    foreach (_; 0 .. 100) {
-        Vec3 p = ro + rd * t;
-        float d = scene.sdf(p);
-        
-        if (d < 0.001f) return t;
-        if (t > maxDist) break;
-        
-        t += d;
-    }
-    
-    return -1.0f;  // No hit
+HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+    import scene : Ray;
+    return scene.trace(Ray(ro, rd), 0.001f, maxDist);
 }
 
 /**
@@ -210,12 +199,11 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
     // Ray origin
     Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
     
-    // Raymarch with ground truth
-    float t = raymarch(scene, ro, rd);
+    // Trace ray with ground truth
+    HitInfo hit = traceRay(scene, ro, rd);
     
-    if (t > 0.0f) {
-        Vec3 hitPos = ro + rd * t;
-        return scene.color(hitPos);
+    if (hit.hit) {
+        return hit.color;
     } else {
         return Vec3(0.5f, 0.7f, 1.0f);  // Sky
     }
@@ -264,8 +252,8 @@ void renderFrameFragmentShader(
     float fovScale = tan(fov * PI / 180.0f / 2.0f);
     float aspectRatio = cast(float)width / cast(float)height;
     
-    // Raymarch ALL pixels on CPU (this is where the magic happens!)
-    // In the future, this can be cone tracing, path tracing, etc.
+    // Trace ALL pixels on CPU (analytical intersection - O(1) per primitive!)
+    // In the future, this can be path tracing with bounces, etc.
     float[] hitPositions = new float[width * height * 3];
     
     foreach (y; 0 .. height) {
@@ -277,17 +265,16 @@ void renderFrameFragmentShader(
             
             Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
             
-            // CPU raymarch - can use any algorithm we want!
-            float t = raymarch(scene, ro, rd);
+            // CPU ray trace - analytical intersection!
+            HitInfo hit = traceRay(scene, ro, rd);
             
             // Flip Y to match OpenGL texture coordinates (0,0 at bottom-left)
             int flippedY = height - 1 - y;
             int idx = (flippedY * width + x) * 3;
-            if (t > 0.0f) {
-                Vec3 hitPos = ro + rd * t;
-                hitPositions[idx + 0] = hitPos.x;
-                hitPositions[idx + 1] = hitPos.y;
-                hitPositions[idx + 2] = hitPos.z;
+            if (hit.hit) {
+                hitPositions[idx + 0] = hit.point.x;
+                hitPositions[idx + 1] = hit.point.y;
+                hitPositions[idx + 2] = hit.point.z;
             } else {
                 // Sky - far point
                 Vec3 farPos = ro + rd * 100.0f;
@@ -379,233 +366,6 @@ void renderFrameFragmentShader(
     foreach (i; 0 .. 12) {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
     }
-}
-
-/**
- * OLD Two-stage rendering: coarse MLP at low res, fine shader per-pixel
- * Stage 1: CPU raymarches at low res, MLP outputs state vectors
- * Stage 2: TODO - fragment shader with inline fine MLP
- */
-void renderFrameTwoStageOld(TwoStageMLP mlp, Scene scene, Camera camera, int width, int height, ubyte[] pixels, GLuint texture) {
-    // For now, just render coarse tiles as a proof of concept
-    // TODO: Next step is to add fragment shader with fine MLP
-    
-    auto sw = StopWatch(AutoStart.yes);
-    Duration coarseRaymarchTime, coarseMLPTime, fineRaymarchTime, posEncTime, concatTime, fineMLPTime, gpuTransferTime;
-    
-    enum coarseRes = 64;  // Fixed coarse resolution
-    
-    // Camera setup
-    float yawRad = camera.yaw * PI / 180.0f;
-    float pitchRad = camera.pitch * PI / 180.0f;
-    
-    Vec3 forward = Vec3(
-        cos(pitchRad) * cos(yawRad),
-        sin(pitchRad),
-        cos(pitchRad) * sin(yawRad)
-    );
-    
-    Vec3 right = forward.cross(Vec3(0, 1, 0)).normalized();
-    Vec3 up = right.cross(forward);
-    Vec3 ro = Vec3(camera.position[0], camera.position[1], camera.position[2]);
-    
-    float fov = 90.0f;
-    float fovScale = tan(fov * PI / 180.0f / 2.0f);
-    float aspectRatio = cast(float)width / cast(float)height;
-    
-    // Coarse pass: raymarch at low resolution to get average positions per tile
-    sw.reset();
-    sw.start();
-    
-    float[] coarsePositions = new float[coarseRes * coarseRes * 3];
-    int coarseHits = 0;
-    
-    foreach (ty; 0 .. coarseRes) {
-        foreach (tx; 0 .. coarseRes) {
-            // Sample center of tile
-            float u = (cast(float)tx / cast(float)coarseRes) * 2.0f - 1.0f;
-            float v = (cast(float)ty / cast(float)coarseRes) * 2.0f - 1.0f;
-            u *= aspectRatio;
-            v = -v;
-            
-            Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
-            float t = raymarch(scene, ro, rd);
-            
-            int idx = (ty * coarseRes + tx) * 3;
-            if (t > 0.0f) {
-                Vec3 hitPos = ro + rd * t;
-                coarsePositions[idx + 0] = hitPos.x;
-                coarsePositions[idx + 1] = hitPos.y;
-                coarsePositions[idx + 2] = hitPos.z;
-                coarseHits++;
-            } else {
-                // Sky - use far point
-                Vec3 farPos = ro + rd * 100.0f;
-                coarsePositions[idx + 0] = farPos.x;
-                coarsePositions[idx + 1] = farPos.y;
-                coarsePositions[idx + 2] = farPos.z;
-            }
-        }
-    }
-    
-    coarseRaymarchTime = sw.peek();
-    
-    // Predict state vectors for all coarse tiles
-    sw.reset();
-    sw.start();
-    auto stateVectors = mlp.predictCoarse(coarsePositions, coarseRes * coarseRes);
-    coarseMLPTime = sw.peek();
-    
-    // Fine pass: raymarch at full resolution and run fine MLP
-    sw.reset();
-    sw.start();
-    
-    float[] finePositions;
-    float[] concatenatedInputs;  // [state, pos_enc] for each pixel
-    int[] pixelIndices;  // Map from batch index to pixel index
-    
-    foreach (y; 0 .. height) {
-        foreach (x; 0 .. width) {
-            // Raymarch at exact pixel position
-            float u = (cast(float)x / cast(float)width) * 2.0f - 1.0f;
-            float v = (cast(float)y / cast(float)height) * 2.0f - 1.0f;
-            u *= aspectRatio;
-            v = -v;
-            
-            Vec3 rd = (forward + right * (u * fovScale) + up * (v * fovScale)).normalized();
-            float t = raymarch(scene, ro, rd);
-            
-            Vec3 hitPos;
-            if (t > 0.0f) {
-                hitPos = ro + rd * t;
-            } else {
-                hitPos = ro + rd * 100.0f;  // Sky - far point
-            }
-            
-            finePositions ~= hitPos.x;
-            finePositions ~= hitPos.y;
-            finePositions ~= hitPos.z;
-            
-            pixelIndices ~= y * width + x;
-        }
-    }
-    
-    fineRaymarchTime = sw.peek();
-    
-    // Build concatenated input: [state, pos_enc] for each pixel
-    // Note: Positional encoding is now done on GPU, so we just need state vectors
-    sw.reset();
-    sw.start();
-    
-    // Split fine positions for GPU encoding
-    float[] xFine, yFine, zFine;
-    TwoStageMLP.splitPositions(finePositions, width * height, xFine, yFine, zFine);
-    
-    posEncTime = sw.peek();
-    sw.reset();
-    sw.start();
-    
-    // Upload and encode on GPU
-    import evaluator;
-    import symbolic : value;
-    auto xParamFine = mlp.builder.parameter!(float, mlp.vBatch, value(1))([width * height, 1], false);
-    auto yParamFine = mlp.builder.parameter!(float, mlp.vBatch, value(1))([width * height, 1], false);
-    auto zParamFine = mlp.builder.parameter!(float, mlp.vBatch, value(1))([width * height, 1], false);
-    mlp.builder.upload(xParamFine, xFine);
-    mlp.builder.upload(yParamFine, yFine);
-    mlp.builder.upload(zParamFine, zFine);
-    
-    auto encodedFineGPU = mlp.buildPositionalEncodingGPU(xParamFine, yParamFine, zParamFine, width * height);
-    
-    // Download encoded positions (we need to concatenate with state on CPU for now)
-    auto evalEnc = new Evaluator(mlp.backend, encodedFineGPU.node);
-    auto encView = evalEnc.materialize();
-    auto encodedFine = cast(float[])mlp.backend.download(encView.buffer, width * height * 36 * float.sizeof);
-    evalEnc.cleanup();
-    
-    concatenatedInputs.length = width * height * 44;  // 8 state + 36 pos_enc
-    
-    foreach (y; 0 .. height) {
-        foreach (x; 0 .. width) {
-            int pixelIdx = y * width + x;
-            
-            // Map pixel to coarse tile
-            int tx = (x * coarseRes) / width;
-            int ty = (y * coarseRes) / height;
-            int stateIdx = (ty * coarseRes + tx) * 8;
-            
-            int concatIdx = pixelIdx * 44;
-            
-            // Copy state vector (8 channels)
-            concatenatedInputs[concatIdx .. concatIdx + 8] = stateVectors[stateIdx .. stateIdx + 8];
-            
-            // Copy position encoding (36 channels)
-            int posIdx = pixelIdx * 36;
-            concatenatedInputs[concatIdx + 8 .. concatIdx + 44] = encodedFine[posIdx .. posIdx + 36];
-        }
-    }
-    
-    concatTime = sw.peek();
-    
-    // Run fine MLP to get RGB predictions (keep on GPU!)
-    sw.reset();
-    sw.start();
-    auto gpuResult = mlp.predictFineGPU(concatenatedInputs, width * height);
-    fineMLPTime = sw.peek();
-    sw.reset();
-    sw.start();
-    
-    auto glBackend = cast(GLBackend)mlp.backend;
-    assert(glBackend !is null, "TwoStageMLP requires GLBackend");
-    
-    // Get OpenGL buffer handle for the MLP output
-    GLuint ssbo = glBackend.getGLHandle(gpuResult.buffer);
-    
-    // Create/resize PBO for efficient GPU-to-texture transfer
-    static GLuint pbo = 0;
-    static int pboWidth = 0, pboHeight = 0;
-    if (pbo == 0 || pboWidth != width || pboHeight != height) {
-        if (pbo != 0) glDeleteBuffers(1, &pbo);
-        glGenBuffers(1, &pbo);
-        pboWidth = width;
-        pboHeight = height;
-    }
-    
-    // Allocate PBO storage
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
-    glBufferData(GL_PIXEL_UNPACK_BUFFER, width * height * 3 * float.sizeof, null, GL_STREAM_DRAW);
-    
-    // Copy from SSBO (MLP output) to PBO (pixel buffer) - all on GPU
-    glBindBuffer(GL_COPY_READ_BUFFER, ssbo);
-    glBindBuffer(GL_COPY_WRITE_BUFFER, pbo);
-    glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 
-                        0, 0, width * height * 3 * float.sizeof);
-    
-    // Upload PBO to texture (asynchronous, happens on GPU)
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, width, height, 0, GL_RGB, GL_FLOAT, null);
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    
-    // Clean up evaluator
-    gpuResult.eval.cleanup();
-    
-    gpuTransferTime = sw.peek();
-    
-    // Note: We skip filling the pixels array since we're using GPU path
-    // The texture is now RGB32F (float format) instead of RGB8
-    
-    // Print profiling results
-    writefln("Frame profile (%dx%d):", width, height);
-    writefln("  Coarse raymarch:  %6.2f ms", coarseRaymarchTime.total!"usecs" / 1000.0);
-    writefln("  Coarse MLP:       %6.2f ms", coarseMLPTime.total!"usecs" / 1000.0);
-    writefln("  Fine raymarch:    %6.2f ms", fineRaymarchTime.total!"usecs" / 1000.0);
-    writefln("  Pos encoding:     %6.2f ms", posEncTime.total!"usecs" / 1000.0);
-    writefln("  Concatenation:    %6.2f ms", concatTime.total!"usecs" / 1000.0);
-    writefln("  Fine MLP:         %6.2f ms", fineMLPTime.total!"usecs" / 1000.0);
-    writefln("  GPU transfer:     %6.2f ms", gpuTransferTime.total!"usecs" / 1000.0);
-    auto totalTime = coarseRaymarchTime + coarseMLPTime + fineRaymarchTime + posEncTime + concatTime + fineMLPTime + gpuTransferTime;
-    writefln("  TOTAL:            %6.2f ms", totalTime.total!"usecs" / 1000.0);
 }
 
 /**
@@ -838,6 +598,7 @@ void main()
     // Build scene
     Scene scene = new Scene();
     scene.add(new Plane(0.0f));  // Plane at y=0
+    scene.add(new Sphere(Vec3(0.0f, 1.0f, 0.0f), 1.0f, Vec3(0.8f, 0.3f, 0.3f)));  // Red sphere
     
     double lastTime = glfwGetTime();
     int frameCount = 0;
