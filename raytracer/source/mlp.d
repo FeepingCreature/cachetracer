@@ -58,7 +58,7 @@ class TwoStageMLP {
     typeof(builder.parameter!(float, v32, v3)([32, 3], true)) fine_w3;
     typeof(builder.parameter!(float, v3)([3], true)) fine_b3;
     
-    SGD optimizer;
+    AdamW optimizer;
     
     this(Backend backend) {
         this.backend = backend;
@@ -81,7 +81,7 @@ class TwoStageMLP {
         fine_b3 = builder.parameter!(float, v3)([3], true);
         
         initializeWeights();
-        optimizer = new SGD(backend, 0.001f);
+        optimizer = new AdamW(backend, 0.001f);
     }
     
     void initializeWeights() {
