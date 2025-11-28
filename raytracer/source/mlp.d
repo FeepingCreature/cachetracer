@@ -225,7 +225,7 @@ class TwoStageMLP {
     }
     
     /**
-     * Coarse forward pass: pos_enc → state vector
+     * Coarse forward pass: pos_enc → state vector (bounded by tanh)
      */
     auto forwardCoarse(Input)(Input positions, size_t batchSize) {
         auto h1 = builder.matmul(positions, coarse_w1);
@@ -240,7 +240,8 @@ class TwoStageMLP {
         
         auto state = builder.matmul(a2, coarse_w3);
         auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b3, batchSize);
-        return builder.add(state, b3_broadcast);  // No activation on state vector
+        auto stateBias = builder.add(state, b3_broadcast);
+        return builder.sigmoid(stateBias);  // Bound state to [0,1] for stable fine MLP training
     }
     
     /**
@@ -287,7 +288,7 @@ class TwoStageMLP {
         
         // Create jittered positions for coarse stage (offset by random amount)
         float[] jitteredPositions = new float[positions.length];
-        float jitterScale = 0.02f;  // Small jitter to force smooth features (2% of 1.0 tile size)
+        float jitterScale = 0.1f;  // Jitter to force coarse network to learn smooth features
         
         foreach (i; 0 .. batchSize) {
             jitteredPositions[i * 3 + 0] = positions[i * 3 + 0] + uniform(-jitterScale, jitterScale);
