@@ -258,25 +258,11 @@ class DivNode : OpNode  // output = a / b
         
         // grad_b = -grad_output * a / (b * b)
         // First compute b * b
-        auto bSquaredBuffer = backend.allocate(savedData[1].totalSize() * savedData[1].elementSize);
-        auto bSquared = TensorView(
-            bSquaredBuffer,
-            savedData[1].dims,
-            savedData[1].strides,
-            0,
-            savedData[1].elementSize
-        );
+        auto bSquared = backend.allocateLike(savedData[1]);
         backend.mul(bSquared, savedData[1], savedData[1]);
         
         // Then compute grad_output * a
-        auto tempBuffer = backend.allocate(gradOutput.totalSize() * gradOutput.elementSize);
-        auto temp = TensorView(
-            tempBuffer,
-            gradOutput.dims,
-            gradOutput.strides,
-            0,
-            gradOutput.elementSize
-        );
+        auto temp = backend.allocateLike(gradOutput);
         backend.mul(temp, gradOutput, savedData[0]);
         
         // Then divide by b^2
@@ -285,8 +271,8 @@ class DivNode : OpNode  // output = a / b
         // Finally negate
         backend.neg(gradInputs[1], gradInputs[1]);
         
-        backend.free(bSquaredBuffer);
-        backend.free(tempBuffer);
+        backend.free(bSquared.buffer);
+        backend.free(temp.buffer);
     }
     
     override bool needsSavedInputs() { return true; }  // Need both a and b
@@ -354,20 +340,13 @@ class SinNode : OpNode  // output = sin(input)
         // savedData = [x] (input)
         
         // Compute cos(input)
-        auto cosBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto cosView = TensorView(
-            cosBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
-        backend.cos(cosView, savedData[0]);
+        auto cosVal = backend.allocateLike(savedData[0]);
+        backend.cos(cosVal, savedData[0]);
         
         // grad_input = grad_output * cos(x)
-        backend.mul(gradInputs[0], gradOutput, cosView);
+        backend.mul(gradInputs[0], gradOutput, cosVal);
         
-        backend.free(cosBuffer);
+        backend.free(cosVal.buffer);
     }
     
     override bool needsSavedInputs() { return true; }  // Need input for cos(x)
@@ -402,45 +381,24 @@ class TanhNode : OpNode  // output = tanh(input)
         // savedData = [tanh(x)] (output)
         
         // Compute tanh(x)^2
-        auto tanhSquaredBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto tanhSquaredView = TensorView(
-            tanhSquaredBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
-        backend.mul(tanhSquaredView, savedData[0], savedData[0]);
+        auto tanhSquared = backend.allocateLike(savedData[0]);
+        backend.mul(tanhSquared, savedData[0], savedData[0]);
         
         // Compute 1 - tanh(x)^2
-        auto onesBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto onesView = TensorView(
-            onesBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
-        float[] ones = new float[savedData[0].totalSize()];
-        ones[] = 1.0f;
-        backend.upload(onesBuffer, cast(const ubyte[])ones);
+        auto ones = backend.allocateLike(savedData[0]);
+        float[] onesData = new float[savedData[0].totalSize()];
+        onesData[] = 1.0f;
+        backend.upload(ones.buffer, cast(const ubyte[])onesData);
         
-        auto derivBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto derivView = TensorView(
-            derivBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
-        backend.sub(derivView, onesView, tanhSquaredView);
+        auto deriv = backend.allocateLike(savedData[0]);
+        backend.sub(deriv, ones, tanhSquared);
         
         // grad_input = grad_output * (1 - tanh(x)^2)
-        backend.mul(gradInputs[0], gradOutput, derivView);
+        backend.mul(gradInputs[0], gradOutput, deriv);
         
-        backend.free(tanhSquaredBuffer);
-        backend.free(onesBuffer);
-        backend.free(derivBuffer);
+        backend.free(tanhSquared.buffer);
+        backend.free(ones.buffer);
+        backend.free(deriv.buffer);
     }
     
     override bool needsSavedInputs() { return false; }
@@ -475,32 +433,18 @@ class CosNode : OpNode  // output = cos(input)
         // savedData = [x] (input)
         
         // Compute sin(input)
-        auto sinBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto sinView = TensorView(
-            sinBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
-        backend.sin(sinView, savedData[0]);
+        auto sinVal = backend.allocateLike(savedData[0]);
+        backend.sin(sinVal, savedData[0]);
         
         // Compute -sin(x)
-        auto negSinBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto negSinView = TensorView(
-            negSinBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
-        backend.neg(negSinView, sinView);
+        auto negSin = backend.allocateLike(savedData[0]);
+        backend.neg(negSin, sinVal);
         
         // grad_input = grad_output * (-sin(x))
-        backend.mul(gradInputs[0], gradOutput, negSinView);
+        backend.mul(gradInputs[0], gradOutput, negSin);
         
-        backend.free(sinBuffer);
-        backend.free(negSinBuffer);
+        backend.free(sinVal.buffer);
+        backend.free(negSin.buffer);
     }
     
     override bool needsSavedInputs() { return true; }  // Need input for sin(x)
@@ -534,23 +478,14 @@ class SqrtNode : OpNode  // output = sqrt(input)
         // d/dx sqrt(x) = 1 / (2 * sqrt(x))
         // savedData = [sqrt(x)] (output)
         
-        // Compute 2 * sqrt(x)
-        // TODO: Need a scalar multiplication operation
-        // For now, we'll add the output to itself to get 2 * sqrt(x)
-        auto twoSqrtBuffer = backend.allocate(savedData[0].totalSize() * savedData[0].elementSize);
-        auto twoSqrt = TensorView(
-            twoSqrtBuffer,
-            savedData[0].dims,
-            savedData[0].strides,
-            0,
-            savedData[0].elementSize
-        );
+        // Compute 2 * sqrt(x) by adding to itself
+        auto twoSqrt = backend.allocateLike(savedData[0]);
         backend.add(twoSqrt, savedData[0], savedData[0]);
         
         // grad_input = grad_output / (2 * sqrt(x))
         backend.div(gradInputs[0], gradOutput, twoSqrt);
         
-        backend.free(twoSqrtBuffer);
+        backend.free(twoSqrt.buffer);
     }
     
     override bool needsSavedInputs() { return false; }
@@ -705,33 +640,29 @@ class SigmoidNode : OpNode  // output = 1 / (1 + exp(-input))
         // sigmoid(x) = 1 / (1 + exp(-x))
         
         // Compute -x
-        auto negBuffer = backend.allocate(input.totalSize() * input.elementSize);
-        auto negView = TensorView(negBuffer, input.dims, input.strides, 0, input.elementSize);
-        backend.neg(negView, input);
+        auto negVal = backend.allocateLike(input);
+        backend.neg(negVal, input);
         
         // Compute exp(-x)
-        auto expBuffer = backend.allocate(input.totalSize() * input.elementSize);
-        auto expView = TensorView(expBuffer, input.dims, input.strides, 0, input.elementSize);
-        backend.exp(expView, negView);
+        auto expVal = backend.allocateLike(input);
+        backend.exp(expVal, negVal);
         
         // Compute 1 + exp(-x)
-        auto onesBuffer = backend.allocate(input.totalSize() * input.elementSize);
-        auto onesView = TensorView(onesBuffer, input.dims, input.strides, 0, input.elementSize);
-        float[] ones = new float[input.totalSize()];
-        ones[] = 1.0f;
-        backend.upload(onesBuffer, cast(const ubyte[])ones);
+        auto ones = backend.allocateLike(input);
+        float[] onesData = new float[input.totalSize()];
+        onesData[] = 1.0f;
+        backend.upload(ones.buffer, cast(const ubyte[])onesData);
         
-        auto onePlusExpBuffer = backend.allocate(input.totalSize() * input.elementSize);
-        auto onePlusExpView = TensorView(onePlusExpBuffer, input.dims, input.strides, 0, input.elementSize);
-        backend.add(onePlusExpView, onesView, expView);
+        auto onePlusExp = backend.allocateLike(input);
+        backend.add(onePlusExp, ones, expVal);
         
         // Compute 1 / (1 + exp(-x))
-        backend.div(output, onesView, onePlusExpView);
+        backend.div(output, ones, onePlusExp);
         
-        backend.free(negBuffer);
-        backend.free(expBuffer);
-        backend.free(onesBuffer);
-        backend.free(onePlusExpBuffer);
+        backend.free(negVal.buffer);
+        backend.free(expVal.buffer);
+        backend.free(ones.buffer);
+        backend.free(onePlusExp.buffer);
     }
     
     override void backward(
@@ -749,27 +680,24 @@ class SigmoidNode : OpNode  // output = 1 / (1 + exp(-input))
         auto sigmoidOutput = savedData[0];
         
         // Compute 1 - sigmoid(x)
-        auto onesBuffer = backend.allocate(sigmoidOutput.totalSize() * sigmoidOutput.elementSize);
-        auto onesView = TensorView(onesBuffer, sigmoidOutput.dims, sigmoidOutput.strides, 0, sigmoidOutput.elementSize);
-        float[] ones = new float[sigmoidOutput.totalSize()];
-        ones[] = 1.0f;
-        backend.upload(onesBuffer, cast(const ubyte[])ones);
+        auto ones = backend.allocateLike(sigmoidOutput);
+        float[] onesData = new float[sigmoidOutput.totalSize()];
+        onesData[] = 1.0f;
+        backend.upload(ones.buffer, cast(const ubyte[])onesData);
         
-        auto oneMinusSigmoidBuffer = backend.allocate(sigmoidOutput.totalSize() * sigmoidOutput.elementSize);
-        auto oneMinusSigmoidView = TensorView(oneMinusSigmoidBuffer, sigmoidOutput.dims, sigmoidOutput.strides, 0, sigmoidOutput.elementSize);
-        backend.sub(oneMinusSigmoidView, onesView, sigmoidOutput);
+        auto oneMinusSigmoid = backend.allocateLike(sigmoidOutput);
+        backend.sub(oneMinusSigmoid, ones, sigmoidOutput);
         
         // Compute sigmoid(x) * (1 - sigmoid(x))
-        auto derivBuffer = backend.allocate(sigmoidOutput.totalSize() * sigmoidOutput.elementSize);
-        auto derivView = TensorView(derivBuffer, sigmoidOutput.dims, sigmoidOutput.strides, 0, sigmoidOutput.elementSize);
-        backend.mul(derivView, sigmoidOutput, oneMinusSigmoidView);
+        auto deriv = backend.allocateLike(sigmoidOutput);
+        backend.mul(deriv, sigmoidOutput, oneMinusSigmoid);
         
         // grad_input = grad_output * derivative
-        backend.mul(gradInputs[0], gradOutput, derivView);
+        backend.mul(gradInputs[0], gradOutput, deriv);
         
-        backend.free(onesBuffer);
-        backend.free(oneMinusSigmoidBuffer);
-        backend.free(derivBuffer);
+        backend.free(ones.buffer);
+        backend.free(oneMinusSigmoid.buffer);
+        backend.free(deriv.buffer);
     }
     
     override bool needsSavedInputs() { return false; }

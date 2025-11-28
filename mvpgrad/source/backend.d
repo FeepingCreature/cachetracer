@@ -133,6 +133,33 @@ interface Backend
     void zero(TensorView view);
     
     /**
+     * Allocate a new contiguous buffer with the same shape as the reference.
+     * Returns a TensorView with contiguous strides (not copied from reference).
+     */
+    final TensorView allocateLike(TensorView reference)
+    {
+        size_t totalSize = reference.totalSize();
+        auto buffer = allocate(totalSize * reference.elementSize);
+        
+        // Calculate contiguous strides
+        size_t[] strides = new size_t[reference.dims.length];
+        if (reference.dims.length > 0)
+        {
+            strides[$ - 1] = 1;
+            foreach_reverse (i; 0 .. reference.dims.length - 1)
+                strides[i] = strides[i + 1] * reference.dims[i + 1];
+        }
+        
+        return TensorView(
+            buffer,
+            reference.dims,
+            strides.idup,
+            0,
+            reference.elementSize
+        );
+    }
+    
+    /**
      * Copy data between tensors (in-place write to dst).
      */
     void copy(TensorView dst, TensorView src);
