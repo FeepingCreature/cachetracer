@@ -19,6 +19,23 @@ struct Ray {
 }
 
 /**
+ * Material properties for shading
+ */
+struct Material {
+    Vec3 diffuse = Vec3(0.8f, 0.8f, 0.8f);   // Diffuse color (Lambertian)
+    Vec3 ambient = Vec3(0.1f, 0.1f, 0.1f);   // Ambient light contribution
+    Vec3 emissive = Vec3(0.0f, 0.0f, 0.0f);  // Self-illumination (for sky, lights)
+    
+    static Material diffuseColor(Vec3 color, float ambientStrength = 0.1f) {
+        return Material(color, color * ambientStrength, Vec3(0));
+    }
+    
+    static Material emissiveColor(Vec3 color) {
+        return Material(Vec3(0), Vec3(0), color);
+    }
+}
+
+/**
  * Hit information from ray-object intersection
  */
 struct HitInfo {
@@ -26,11 +43,42 @@ struct HitInfo {
     float t;           // Distance along ray
     Vec3 point;        // Hit point in world space
     Vec3 normal;       // Surface normal at hit point
-    Vec3 color;        // Surface color at hit point
+    Material material; // Surface material
     
     static HitInfo miss() {
-        return HitInfo(false, float.infinity, Vec3(), Vec3(), Vec3());
+        return HitInfo(false, float.infinity, Vec3(), Vec3(), Material());
     }
+}
+
+/**
+ * Compute shaded color from hit info and light direction
+ */
+Vec3 shade(HitInfo hit, Vec3 lightDir) {
+    if (!hit.hit) {
+        return Vec3(0);
+    }
+    
+    // Emissive materials (sky, lights) ignore lighting
+    if (hit.material.emissive.lengthSquared() > 0) {
+        return hit.material.emissive;
+    }
+    
+    // Lambertian diffuse: max(0, N·L) * diffuse
+    float NdotL = hit.normal.dot(lightDir);
+    float diffuseFactor = NdotL > 0 ? NdotL : 0;
+    
+    Vec3 diffuse = hit.material.diffuse * diffuseFactor;
+    Vec3 ambient = hit.material.ambient;
+    
+    // Combine: ambient + diffuse
+    Vec3 result = ambient + diffuse;
+    
+    // Clamp to [0, 1]
+    result.x = result.x > 1.0f ? 1.0f : (result.x < 0 ? 0 : result.x);
+    result.y = result.y > 1.0f ? 1.0f : (result.y < 0 ? 0 : result.y);
+    result.z = result.z > 1.0f ? 1.0f : (result.z < 0 ? 0 : result.z);
+    
+    return result;
 }
 
 /**
@@ -50,9 +98,23 @@ abstract class SceneNode {
  */
 class Plane : SceneNode {
     float height;
+    Material material1;  // Checkerboard color 1
+    Material material2;  // Checkerboard color 2
+    bool useCheckerboard;
     
-    this(float height = 0.0f) {
+    this(float height = 0.0f, Material mat = Material.diffuseColor(Vec3(0.8f, 0.8f, 0.8f))) {
         this.height = height;
+        this.material1 = mat;
+        this.material2 = mat;
+        this.useCheckerboard = false;
+    }
+    
+    /// Create a checkerboard plane with two materials
+    static Plane checkerboard(float height, Material mat1, Material mat2) {
+        auto p = new Plane(height, mat1);
+        p.material2 = mat2;
+        p.useCheckerboard = true;
+        return p;
     }
     
     override HitInfo intersect(Ray ray, float tMin = 0.001f, float tMax = float.infinity) {
@@ -80,20 +142,49 @@ class Plane : SceneNode {
             normal = Vec3(0, -1, 0);
         }
         
-        // Checkerboard pattern
-        float scale = 1.0f;
-        int cx = cast(int)floor(point.x / scale);
-        int cz = cast(int)floor(point.z / scale);
-        int pattern = (cx + cz) & 1;
-        
-        Vec3 color;
-        if (pattern == 0) {
-            color = Vec3(0.2f, 0.2f, 0.2f);  // Dark squares
-        } else {
-            color = Vec3(0.8f, 0.8f, 0.8f);  // Light squares
+        Material mat = material1;
+        if (useCheckerboard) {
+            // Checkerboard pattern
+            float scale = 1.0f;
+            int cx = cast(int)floor(point.x / scale);
+            int cz = cast(int)floor(point.z / scale);
+            int pattern = (cx + cz) & 1;
+            mat = (pattern == 0) ? material1 : material2;
         }
         
-        return HitInfo(true, t, point, normal, color);
+        return HitInfo(true, t, point, normal, mat);
+    }
+}
+
+/**
+ * Sky plane - inverted plane at high altitude with emissive material
+ * Acts as environment lighting from above
+ */
+class SkyPlane : SceneNode {
+    float height;
+    Material material;
+    
+    this(float height = 100.0f, Vec3 skyColor = Vec3(0.5f, 0.7f, 1.0f)) {
+        this.height = height;
+        this.material = Material.emissiveColor(skyColor);
+    }
+    
+    override HitInfo intersect(Ray ray, float tMin = 0.001f, float tMax = float.infinity) {
+        // Only hit if ray is going UP (we're inside the sky dome)
+        if (ray.direction.y <= 1e-8f) {
+            return HitInfo.miss();
+        }
+        
+        float t = (height - ray.origin.y) / ray.direction.y;
+        
+        if (t < tMin || t > tMax) {
+            return HitInfo.miss();
+        }
+        
+        Vec3 point = ray.at(t);
+        Vec3 normal = Vec3(0, -1, 0);  // Pointing down (inward)
+        
+        return HitInfo(true, t, point, normal, material);
     }
 }
 
@@ -103,12 +194,12 @@ class Plane : SceneNode {
 class Sphere : SceneNode {
     Vec3 center;
     float radius;
-    Vec3 albedo;
+    Material material;
     
-    this(Vec3 center, float radius, Vec3 albedo = Vec3(0.8f, 0.3f, 0.3f)) {
+    this(Vec3 center, float radius, Material mat = Material.diffuseColor(Vec3(0.8f, 0.3f, 0.3f))) {
         this.center = center;
         this.radius = radius;
-        this.albedo = albedo;
+        this.material = mat;
     }
     
     override HitInfo intersect(Ray ray, float tMin = 0.001f, float tMax = float.infinity) {
@@ -146,7 +237,7 @@ class Sphere : SceneNode {
         Vec3 point = ray.at(t);
         Vec3 normal = (point - center) * (1.0f / radius);  // Normalized outward normal
         
-        return HitInfo(true, t, point, normal, albedo);
+        return HitInfo(true, t, point, normal, material);
     }
 }
 

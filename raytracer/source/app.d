@@ -20,7 +20,7 @@ import gl;
 
 // Local modules
 import vec3;
-import scene : Scene, Plane, Sphere, Ray, HitInfo;
+import scene : Scene, Plane, SkyPlane, Sphere, Ray, HitInfo, Material, shade;
 import camera;
 import mlp;
 import backend;
@@ -168,6 +168,9 @@ HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
     return scene.trace(Ray(ro, rd), 0.001f, maxDist);
 }
 
+/// Global light direction (normalized, pointing toward light source)
+immutable Vec3 g_lightDir = Vec3(0.5f, 0.8f, 0.3f).normalized();
+
 /**
  * Render a single pixel (ground truth)
  */
@@ -202,11 +205,8 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
     // Trace ray with ground truth
     HitInfo hit = traceRay(scene, ro, rd);
     
-    if (hit.hit) {
-        return hit.color;
-    } else {
-        return Vec3(0.5f, 0.7f, 1.0f);  // Sky
-    }
+    // Compute shaded color using material system
+    return shade(hit, g_lightDir);
 }
 
 /**
@@ -271,17 +271,11 @@ void renderFrameFragmentShader(
             // Flip Y to match OpenGL texture coordinates (0,0 at bottom-left)
             int flippedY = height - 1 - y;
             int idx = (flippedY * width + x) * 3;
-            if (hit.hit) {
-                hitPositions[idx + 0] = hit.point.x;
-                hitPositions[idx + 1] = hit.point.y;
-                hitPositions[idx + 2] = hit.point.z;
-            } else {
-                // Sky - far point
-                Vec3 farPos = ro + rd * 100.0f;
-                hitPositions[idx + 0] = farPos.x;
-                hitPositions[idx + 1] = farPos.y;
-                hitPositions[idx + 2] = farPos.z;
-            }
+            
+            // Store hit position (sky plane now handles misses via scene geometry)
+            hitPositions[idx + 0] = hit.point.x;
+            hitPositions[idx + 1] = hit.point.y;
+            hitPositions[idx + 2] = hit.point.z;
         }
     }
     
@@ -595,10 +589,20 @@ void main()
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     
-    // Build scene
+    // Build scene with materials
     Scene scene = new Scene();
-    scene.add(new Plane(0.0f));  // Plane at y=0
-    scene.add(new Sphere(Vec3(0.0f, 1.0f, 0.0f), 1.0f, Vec3(0.8f, 0.3f, 0.3f)));  // Red sphere
+    
+    // Sky dome (emissive, provides ambient illumination)
+    scene.add(new SkyPlane(100.0f, Vec3(0.5f, 0.7f, 1.0f)));
+    
+    // Ground plane with checkerboard pattern
+    auto darkMat = Material.diffuseColor(Vec3(0.2f, 0.2f, 0.2f), 0.15f);
+    auto lightMat = Material.diffuseColor(Vec3(0.8f, 0.8f, 0.8f), 0.15f);
+    scene.add(Plane.checkerboard(0.0f, darkMat, lightMat));
+    
+    // Red sphere with diffuse material
+    auto redMat = Material.diffuseColor(Vec3(0.8f, 0.3f, 0.3f), 0.1f);
+    scene.add(new Sphere(Vec3(0.0f, 1.0f, 0.0f), 1.0f, redMat));
     
     double lastTime = glfwGetTime();
     int frameCount = 0;

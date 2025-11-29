@@ -12,7 +12,7 @@ import builder;
 import symbolic;
 import evaluator;
 import optimizer;
-import scene : Scene, Ray, HitInfo;
+import scene : Scene, Ray, HitInfo, Material, shade;
 import camera;
 import gl;
 
@@ -447,9 +447,12 @@ class TwoStageMLP {
     }
 }
 
+/// Global light direction for training (must match app.d)
+private immutable Vec3 g_lightDir = Vec3(0.5f, 0.8f, 0.3f).normalized();
+
 /**
  * Generate training samples at ray hit points from current camera
- * Only samples surface colors - CPU handles raymarching
+ * Samples shaded colors using the material system
  */
 struct TrainingSampler {
     static void sampleHitPoints(
@@ -495,28 +498,17 @@ struct TrainingSampler {
             // CPU ray trace to find hit point
             HitInfo hit = traceRay(groundTruth, ro, rd);
             
-            if (hit.hit) {
-                // Hit - sample color at surface
-                positions[i * 3 + 0] = hit.point.x;
-                positions[i * 3 + 1] = hit.point.y;
-                positions[i * 3 + 2] = hit.point.z;
-                
-                targets[i * 3 + 0] = hit.color.x;
-                targets[i * 3 + 1] = hit.color.y;
-                targets[i * 3 + 2] = hit.color.z;
-            } else {
-                // Miss - sample sky color at far point
-                Vec3 farPos = ro + rd * 100.0f;
-                
-                positions[i * 3 + 0] = farPos.x;
-                positions[i * 3 + 1] = farPos.y;
-                positions[i * 3 + 2] = farPos.z;
-                
-                // Sky color
-                targets[i * 3 + 0] = 0.5f;
-                targets[i * 3 + 1] = 0.7f;
-                targets[i * 3 + 2] = 1.0f;
-            }
+            // Store hit position
+            positions[i * 3 + 0] = hit.point.x;
+            positions[i * 3 + 1] = hit.point.y;
+            positions[i * 3 + 2] = hit.point.z;
+            
+            // Compute shaded color using material system
+            Vec3 color = shade(hit, g_lightDir);
+            
+            targets[i * 3 + 0] = color.x;
+            targets[i * 3 + 1] = color.y;
+            targets[i * 3 + 2] = color.z;
         }
     }
     
