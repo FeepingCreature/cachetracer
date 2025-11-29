@@ -5,6 +5,7 @@ module scene;
 
 import vec3;
 import std.math : sqrt, floor, abs;
+import std.random : uniform;
 
 /**
  * Ray for intersection testing
@@ -51,34 +52,77 @@ struct HitInfo {
 }
 
 /**
- * Compute shaded color from hit info and light direction
+ * Generate a random direction in the hemisphere around a normal
+ * Uses rejection sampling for uniform distribution on hemisphere
  */
-Vec3 shade(HitInfo hit, Vec3 lightDir) {
+Vec3 randomHemisphereDirection(Vec3 normal) {
+    // Generate random point on unit sphere using rejection sampling
+    Vec3 dir;
+    float lenSq;
+    do {
+        dir.x = uniform(-1.0f, 1.0f);
+        dir.y = uniform(-1.0f, 1.0f);
+        dir.z = uniform(-1.0f, 1.0f);
+        lenSq = dir.lengthSquared();
+    } while (lenSq > 1.0f || lenSq < 0.0001f);
+    
+    dir = dir.normalized();
+    
+    // Flip if in wrong hemisphere
+    if (dir.dot(normal) < 0) {
+        dir = -dir;
+    }
+    
+    return dir;
+}
+
+/**
+ * Compute shaded color using path tracing with random bounce rays
+ * 
+ * Color = ambient + diffuse * bounceColor * cosTheta
+ * Terminates when hitting emissive surface (sky) or exceeding depth
+ */
+Vec3 shade(Scene scene, HitInfo hit, int depth = 0, int maxDepth = 3) {
     if (!hit.hit) {
         return Vec3(0);
     }
     
-    // Emissive materials (sky, lights) ignore lighting
+    // Emissive materials (sky, lights) return their emission directly
     if (hit.material.emissive.lengthSquared() > 0) {
         return hit.material.emissive;
     }
     
-    // Lambertian diffuse: max(0, N·L) * diffuse
-    float NdotL = hit.normal.dot(lightDir);
-    float diffuseFactor = NdotL > 0 ? NdotL : 0;
+    // Start with ambient contribution
+    Vec3 color = hit.material.ambient;
     
-    Vec3 diffuse = hit.material.diffuse * diffuseFactor;
-    Vec3 ambient = hit.material.ambient;
+    // If diffuse is significant and we haven't exceeded depth, trace bounce ray
+    if (hit.material.diffuse.lengthSquared() > 0.001f && depth < maxDepth) {
+        // Random direction in hemisphere around normal
+        Vec3 bounceDir = randomHemisphereDirection(hit.normal);
+        
+        // Offset origin slightly to avoid self-intersection
+        Vec3 bounceOrigin = hit.point + hit.normal * 0.001f;
+        
+        // Trace bounce ray
+        HitInfo bounceHit = scene.trace(Ray(bounceOrigin, bounceDir));
+        
+        // Recursively shade the bounce hit
+        Vec3 bounceColor = shade(scene, bounceHit, depth + 1, maxDepth);
+        
+        // Lambertian BRDF: diffuse * cos(theta) * bounceColor
+        // cos(theta) = N · bounceDir (positive since we sampled in hemisphere)
+        float cosTheta = hit.normal.dot(bounceDir);
+        
+        // Factor of 2 for hemisphere sampling energy conservation
+        color = color + hit.material.diffuse * bounceColor * cosTheta * 2.0f;
+    }
     
-    // Combine: ambient + diffuse
-    Vec3 result = ambient + diffuse;
+    // Clamp result to [0, 1]
+    color.x = color.x > 1.0f ? 1.0f : (color.x < 0 ? 0 : color.x);
+    color.y = color.y > 1.0f ? 1.0f : (color.y < 0 ? 0 : color.y);
+    color.z = color.z > 1.0f ? 1.0f : (color.z < 0 ? 0 : color.z);
     
-    // Clamp to [0, 1]
-    result.x = result.x > 1.0f ? 1.0f : (result.x < 0 ? 0 : result.x);
-    result.y = result.y > 1.0f ? 1.0f : (result.y < 0 ? 0 : result.y);
-    result.z = result.z > 1.0f ? 1.0f : (result.z < 0 ? 0 : result.z);
-    
-    return result;
+    return color;
 }
 
 /**

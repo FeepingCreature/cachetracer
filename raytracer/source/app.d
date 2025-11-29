@@ -168,11 +168,8 @@ HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
     return scene.trace(Ray(ro, rd), 0.001f, maxDist);
 }
 
-/// Global light direction (normalized, pointing toward light source)
-immutable Vec3 g_lightDir = Vec3(0.5f, 0.8f, 0.3f).normalized();
-
 /**
- * Render a single pixel (ground truth)
+ * Render a single pixel (ground truth) using path tracing
  */
 Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, int x, int y) {
     // Convert pixel to normalized device coordinates
@@ -205,8 +202,8 @@ Vec3 renderPixelGroundTruth(Scene scene, Camera camera, int width, int height, i
     // Trace ray with ground truth
     HitInfo hit = traceRay(scene, ro, rd);
     
-    // Compute shaded color using material system
-    return shade(hit, g_lightDir);
+    // Compute shaded color using path tracing (random bounces)
+    return shade(scene, hit);
 }
 
 /**

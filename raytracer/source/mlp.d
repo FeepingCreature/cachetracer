@@ -447,12 +447,9 @@ class TwoStageMLP {
     }
 }
 
-/// Global light direction for training (must match app.d)
-private immutable Vec3 g_lightDir = Vec3(0.5f, 0.8f, 0.3f).normalized();
-
 /**
  * Generate training samples at ray hit points from current camera
- * Samples shaded colors using the material system
+ * Samples shaded colors using path tracing (random bounce rays)
  */
 struct TrainingSampler {
     static void sampleHitPoints(
@@ -503,8 +500,8 @@ struct TrainingSampler {
             positions[i * 3 + 1] = hit.point.y;
             positions[i * 3 + 2] = hit.point.z;
             
-            // Compute shaded color using material system
-            Vec3 color = shade(hit, g_lightDir);
+            // Compute shaded color using path tracing (random bounces)
+            Vec3 color = shade(groundTruth, hit);
             
             targets[i * 3 + 0] = color.x;
             targets[i * 3 + 1] = color.y;
