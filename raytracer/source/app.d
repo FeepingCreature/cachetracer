@@ -163,7 +163,7 @@ class TrainingThread : Thread {
 /**
  * CPU ray tracer - analytical intersection
  */
-HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = float.infinity) {
     import scene : Ray;
     return scene.trace(Ray(ro, rd), 0.001f, maxDist);
 }
@@ -593,13 +593,13 @@ void main()
     scene.add(new SkyPlane(100.0f, Vec3(0.5f, 0.7f, 1.0f)));
     
     // Ground plane with checkerboard pattern
-    auto darkMat = Material.diffuseColor(Vec3(0.2f, 0.2f, 0.2f), 0.15f);
-    auto lightMat = Material.diffuseColor(Vec3(0.8f, 0.8f, 0.8f), 0.15f);
+    auto darkMat = Material.diffuseColor(Vec3(0.2f, 0.2f, 0.2f));
+    auto lightMat = Material.diffuseColor(Vec3(0.8f, 0.8f, 0.8f));
     scene.add(Plane.checkerboard(0.0f, darkMat, lightMat));
     
     // Red sphere with diffuse material
-    auto redMat = Material.diffuseColor(Vec3(0.8f, 0.3f, 0.3f), 0.1f);
-    scene.add(new Sphere(Vec3(0.0f, 1.0f, 0.0f), 1.0f, redMat));
+    auto redMat = Material.diffuseColor(Vec3(0.8f, 0.3f, 0.3f));
+    scene.add(new Sphere(Vec3(0.0f, 5.0f, 0.0f), 5.0f, redMat));
     
     double lastTime = glfwGetTime();
     int frameCount = 0;

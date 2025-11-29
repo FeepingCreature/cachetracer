@@ -512,7 +512,7 @@ struct TrainingSampler {
     /**
      * CPU ray trace using analytical intersection
      */
-    private static HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = 100.0f) {
+    private static HitInfo traceRay(Scene scene, Vec3 ro, Vec3 rd, float maxDist = float.infinity) {
         return scene.trace(Ray(ro, rd), 0.001f, maxDist);
     }
 }

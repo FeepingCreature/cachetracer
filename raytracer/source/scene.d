@@ -4,6 +4,7 @@
 module scene;
 
 import vec3;
+import std.algorithm : min, max;
 import std.math : sqrt, floor, abs;
 import std.random : uniform;
 
@@ -24,15 +25,14 @@ struct Ray {
  */
 struct Material {
     Vec3 diffuse = Vec3(0.8f, 0.8f, 0.8f);   // Diffuse color (Lambertian)
-    Vec3 ambient = Vec3(0.1f, 0.1f, 0.1f);   // Ambient light contribution
     Vec3 emissive = Vec3(0.0f, 0.0f, 0.0f);  // Self-illumination (for sky, lights)
     
-    static Material diffuseColor(Vec3 color, float ambientStrength = 0.1f) {
-        return Material(color, color * ambientStrength, Vec3(0));
+    static Material diffuseColor(Vec3 color) {
+        return Material(color, Vec3(0));
     }
     
     static Material emissiveColor(Vec3 color) {
-        return Material(Vec3(0), Vec3(0), color);
+        return Material(Vec3(0), color);
     }
 }
 
@@ -79,7 +79,7 @@ Vec3 randomHemisphereDirection(Vec3 normal) {
 /**
  * Compute shaded color using path tracing with random bounce rays
  * 
- * Color = ambient + diffuse * bounceColor * cosTheta
+ * Color = emissive + diffuse * bounceColor * cosTheta
  * Terminates when hitting emissive surface (sky) or exceeding depth
  */
 Vec3 shade(Scene scene, HitInfo hit, int depth = 0, int maxDepth = 3) {
@@ -87,13 +87,8 @@ Vec3 shade(Scene scene, HitInfo hit, int depth = 0, int maxDepth = 3) {
         return Vec3(0);
     }
     
-    // Emissive materials (sky, lights) return their emission directly
-    if (hit.material.emissive.lengthSquared() > 0) {
-        return hit.material.emissive;
-    }
-    
-    // Start with ambient contribution
-    Vec3 color = hit.material.ambient;
+    // Start with emissive contribution
+    Vec3 color = hit.material.emissive;
     
     // If diffuse is significant and we haven't exceeded depth, trace bounce ray
     if (hit.material.diffuse.lengthSquared() > 0.001f && depth < maxDepth) {
@@ -118,9 +113,10 @@ Vec3 shade(Scene scene, HitInfo hit, int depth = 0, int maxDepth = 3) {
     }
     
     // Clamp result to [0, 1]
-    color.x = color.x > 1.0f ? 1.0f : (color.x < 0 ? 0 : color.x);
-    color.y = color.y > 1.0f ? 1.0f : (color.y < 0 ? 0 : color.y);
-    color.z = color.z > 1.0f ? 1.0f : (color.z < 0 ? 0 : color.z);
+    // yes the max/min is correct, think about ufcs
+    color.x = color.x.max(0).min(1);
+    color.y = color.y.max(0).min(1);
+    color.z = color.z.max(0).min(1);
     
     return color;
 }
