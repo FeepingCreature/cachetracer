@@ -19,7 +19,7 @@ layout(rgba32f, binding = 1) uniform writeonly image2D stateTexture2;  // channe
 // Input: Hit positions from CPU raymarching (RGB32F = xyz position)
 uniform sampler2D hitPosTexture;
 
-// Coarse MLP weights (36 → 128 → 128 → 8)
+// Coarse MLP weights (36 → 256 → 256 → 8)
 layout(std430, binding = 0) readonly buffer CoarseW1 { float data[]; } coarse_w1;
 layout(std430, binding = 1) readonly buffer CoarseB1 { float data[]; } coarse_b1;
 layout(std430, binding = 2) readonly buffer CoarseW2 { float data[]; } coarse_w2;
@@ -56,33 +56,33 @@ void positionalEncoding(vec3 pos, out float encoded[36]) {
     }
 }
 
-// Coarse MLP forward pass: 36 → 128 → 128 → 8
+// Coarse MLP forward pass: 36 → 256 → 256 → 8
 void coarseMLP(float posEnc[36], out float state[8]) {
-    float h1[128];
-    float h2[128];
+    float h1[256];
+    float h2[256];
     
-    // Layer 1: 36 → 128
-    for (int i = 0; i < 128; i++) {
+    // Layer 1: 36 → 256
+    for (int i = 0; i < 256; i++) {
         float sum = coarse_b1.data[i];
         for (int j = 0; j < 36; j++) {
-            sum += posEnc[j] * coarse_w1.data[j * 128 + i];
+            sum += posEnc[j] * coarse_w1.data[j * 256 + i];
         }
         h1[i] = max(0.0, sum);  // ReLU
     }
     
-    // Layer 2: 128 → 128
-    for (int i = 0; i < 128; i++) {
+    // Layer 2: 256 → 256
+    for (int i = 0; i < 256; i++) {
         float sum = coarse_b2.data[i];
-        for (int j = 0; j < 128; j++) {
-            sum += h1[j] * coarse_w2.data[j * 128 + i];
+        for (int j = 0; j < 256; j++) {
+            sum += h1[j] * coarse_w2.data[j * 256 + i];
         }
         h2[i] = max(0.0, sum);  // ReLU
     }
     
-    // Layer 3: 128 → 8 (tanh to bound state to [-1,1] matching pos_enc scale)
+    // Layer 3: 256 → 8 (tanh to bound state to [-1,1] matching pos_enc scale)
     for (int i = 0; i < 8; i++) {
         float sum = coarse_b3.data[i];
-        for (int j = 0; j < 128; j++) {
+        for (int j = 0; j < 256; j++) {
             sum += h2[j] * coarse_w3.data[j * 8 + i];
         }
         state[i] = tanh(sum);  // Tanh bounds state to [-1,1]

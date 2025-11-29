@@ -32,18 +32,18 @@ class TwoStageMLP {
     // State vector size (bottleneck between stages)
     enum stateSize = 8;
     
-    // Coarse network: 36 (pos enc) -> 128 -> 128 -> 8 (state vec)
+    // Coarse network: 36 (pos enc) -> 256 -> 256 -> 8 (state vec)
     enum v36 = value(posEncSize);
-    enum v128 = value(128);
+    enum v256 = value(256);
     enum v8 = value(stateSize);
     enum vBatch = value("batch");
     
     // Coarse stage parameters
-    typeof(builder.parameter!(float, v36, v128)([posEncSize, 128], true)) coarse_w1;
-    typeof(builder.parameter!(float, v128)([128], true)) coarse_b1;
-    typeof(builder.parameter!(float, v128, v128)([128, 128], true)) coarse_w2;
-    typeof(builder.parameter!(float, v128)([128], true)) coarse_b2;
-    typeof(builder.parameter!(float, v128, v8)([128, stateSize], true)) coarse_w3;
+    typeof(builder.parameter!(float, v36, v256)([posEncSize, 256], true)) coarse_w1;
+    typeof(builder.parameter!(float, v256)([256], true)) coarse_b1;
+    typeof(builder.parameter!(float, v256, v256)([256, 256], true)) coarse_w2;
+    typeof(builder.parameter!(float, v256)([256], true)) coarse_b2;
+    typeof(builder.parameter!(float, v256, v8)([256, stateSize], true)) coarse_w3;
     typeof(builder.parameter!(float, v8)([stateSize], true)) coarse_b3;
     
     // Fine network: (8 state + 36 pos enc) = 44 -> 32 -> 32 -> 3 (rgb)
@@ -65,11 +65,11 @@ class TwoStageMLP {
         this.builder = TypedBuilder(backend);
         
         // Initialize coarse parameters
-        coarse_w1 = builder.parameter!(float, v36, v128)([posEncSize, 128], true);
-        coarse_b1 = builder.parameter!(float, v128)([128], true);
-        coarse_w2 = builder.parameter!(float, v128, v128)([128, 128], true);
-        coarse_b2 = builder.parameter!(float, v128)([128], true);
-        coarse_w3 = builder.parameter!(float, v128, v8)([128, stateSize], true);
+        coarse_w1 = builder.parameter!(float, v36, v256)([posEncSize, 256], true);
+        coarse_b1 = builder.parameter!(float, v256)([256], true);
+        coarse_w2 = builder.parameter!(float, v256, v256)([256, 256], true);
+        coarse_b2 = builder.parameter!(float, v256)([256], true);
+        coarse_w3 = builder.parameter!(float, v256, v8)([256, stateSize], true);
         coarse_b3 = builder.parameter!(float, v8)([stateSize], true);
         
         // Initialize fine parameters
@@ -104,11 +104,11 @@ class TwoStageMLP {
         }
         
         // Coarse stage
-        builder.upload(coarse_w1, genWeights(posEncSize * 128));
-        builder.upload(coarse_b1, genWeights(128));
-        builder.upload(coarse_w2, genWeights(128 * 128));
-        builder.upload(coarse_b2, genWeights(128));
-        builder.upload(coarse_w3, genWeights(128 * stateSize));
+        builder.upload(coarse_w1, genWeights(posEncSize * 256));
+        builder.upload(coarse_b1, genWeights(256));
+        builder.upload(coarse_w2, genWeights(256 * 256));
+        builder.upload(coarse_b2, genWeights(256));
+        builder.upload(coarse_w3, genWeights(256 * stateSize));
         builder.upload(coarse_b3, genWeights(stateSize));
         
         // Fine stage
@@ -226,6 +226,7 @@ class TwoStageMLP {
     
     /**
      * Coarse forward pass: pos_enc → state vector (bounded by tanh)
+     * Architecture: 36 → 256 → 256 → 8
      */
     auto forwardCoarse(Input)(Input positions, size_t batchSize) {
         auto h1 = builder.matmul(positions, coarse_w1);
