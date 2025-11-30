@@ -152,7 +152,7 @@ class TrainingThread : Thread {
             // Camera may be slightly stale - that's fine, adds variety to training
             float[] trainPos, trainTargets;
             TrainingSampler.sampleHitPoints(scene, state.camera, 2048, trainPos, trainTargets);
-            mlp.train(trainPos, trainTargets, 2048);
+            mlp.train(trainPos, trainTargets, 2048, state.camera.position);
         }
         
         glfwMakeContextCurrent(null);

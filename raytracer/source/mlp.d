@@ -281,7 +281,7 @@ class TwoStageMLP {
      * KEY TRICK: Coarse stage gets randomly offset positions to force it to learn
      * smooth/low-frequency scene features. Fine stage gets exact positions to add details.
      */
-    void train(float[] positions, float[] targets, size_t batchSize) {
+    void train(float[] positions, float[] targets, size_t batchSize, float[3] cameraPos) {
         import std.random : uniform;
         import std.algorithm : map;
         import std.range : iota;
@@ -335,8 +335,29 @@ class TwoStageMLP {
         auto diff = builder.sub(pred, targetParam);
         auto squaredError = builder.mul(diff, diff);
         
+        // Distance-based weighting: prioritize closer points (capped at 1.0)
+        import std.algorithm : min, max;
+        import std.math : sqrt;
+        float[] distanceWeights = new float[batchSize * 3];
+        foreach (i; 0 .. batchSize) {
+            float dx = positions[i * 3 + 0] - cameraPos[0];
+            float dy = positions[i * 3 + 1] - cameraPos[1];
+            float dz = positions[i * 3 + 2] - cameraPos[2];
+            float dist = sqrt(dx * dx + dy * dy + dz * dz);
+            // Inverse distance weighting: closer = higher weight, capped at 1.0
+            // Points within 5 units get full weight, farther points get 5/dist
+            float weight = min(1.0f, 5.0f / max(dist, 1.0f));
+            distanceWeights[i * 3 + 0] = weight;
+            distanceWeights[i * 3 + 1] = weight;
+            distanceWeights[i * 3 + 2] = weight;
+        }
+        
+        auto weightParam = builder.parameter!(float, vBatch, v3)([batchSize, 3], false);
+        builder.upload(weightParam, distanceWeights);
+        auto weightedError = builder.mul(squaredError, weightParam);
+        
         // Sum to get total loss (GPU-side reduction)
-        auto sumPerColor = builder.sum!0(squaredError);  // (batch, 3) -> (3,)
+        auto sumPerColor = builder.sum!0(weightedError);  // (batch, 3) -> (3,)
         auto totalLossNode = builder.sum!0(sumPerColor); // (3,) -> (1,)
         
         auto eval = new Evaluator(backend, totalLossNode.node);
