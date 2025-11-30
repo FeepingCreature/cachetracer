@@ -353,10 +353,19 @@ void renderFrameFragmentShader(
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     
-    // Unbind SSBOs to prevent state leakage to training pass
+    // Unbind SSBOs and textures to prevent state leakage
     foreach (i; 0 .. 12) {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
     }
+    
+    // Reset texture units to default state
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);  // Leave unit 0 as active
 }
 
 /**
@@ -744,6 +753,7 @@ void main()
             
             // Draw the texture to screen
             glUseProgram(shaderProgram);
+            glActiveTexture(GL_TEXTURE0);  // Ensure we bind to texture unit 0
             glBindTexture(GL_TEXTURE_2D, texture);
             glBindVertexArray(VAO);
             glDrawArrays(GL_TRIANGLES, 0, 6);
