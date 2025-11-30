@@ -81,8 +81,25 @@ Vec3 randomHemisphereDirection(Vec3 normal) {
  * 
  * Color = emissive + diffuse * bounceColor * cosTheta
  * Terminates when hitting emissive surface (sky) or exceeding depth
+ * 
+ * Params:
+ *   scene = Scene to trace rays in
+ *   hit = Surface hit information
+ *   depth = Current recursion depth
+ *   maxDepth = Maximum bounce depth
+ *   samples = Number of samples to average (reduces Monte Carlo variance)
  */
-Vec3 shade(Scene scene, HitInfo hit, int depth = 0, int maxDepth = 3) {
+Vec3 shade(Scene scene, HitInfo hit, int depth = 0, int maxDepth = 3, int samples = 4) {
+    // Average multiple samples to reduce Monte Carlo variance (only at top level)
+    if (depth == 0 && samples > 1) {
+        Vec3 colorSum = Vec3(0, 0, 0);
+        foreach (s; 0 .. samples) {
+            Vec3 sample = shade(scene, hit, 0, maxDepth, 1);  // Recursive call with samples=1
+            colorSum = colorSum + sample;
+        }
+        return colorSum * (1.0f / samples);
+    }
+    
     if (!hit.hit) {
         return Vec3(0);
     }

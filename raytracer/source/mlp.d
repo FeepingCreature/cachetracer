@@ -522,15 +522,9 @@ struct TrainingSampler {
             positions[i * 3 + 1] = hit.point.y;
             positions[i * 3 + 2] = hit.point.z;
             
-            // Compute shaded color using path tracing (average multiple samples to reduce variance)
-            // This gives the network stable targets instead of noisy single samples
-            enum samplesPerPoint = 4;
-            Vec3 colorSum = Vec3(0, 0, 0);
-            foreach (s; 0 .. samplesPerPoint) {
-                Vec3 sample = shade(groundTruth, hit);
-                colorSum = colorSum + sample;
-            }
-            Vec3 color = colorSum * (1.0f / samplesPerPoint);
+            // Compute shaded color using path tracing
+            // shade() averages multiple samples internally to reduce variance
+            Vec3 color = shade(groundTruth, hit, samples: 32);
             
             targets[i * 3 + 0] = color.x;
             targets[i * 3 + 1] = color.y;
