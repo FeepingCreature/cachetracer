@@ -495,8 +495,8 @@ void main()
         exit(1);
     }
     
-    // Request OpenGL 3.3 core profile
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    // Request OpenGL 4.3 core profile (needed for compute shaders)
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     
@@ -599,8 +599,9 @@ void main()
     
     // Red sphere with diffuse material
     auto redMat = Material.diffuseColor(Vec3(0.8f, 0.3f, 0.3f));
-    scene.add(new Sphere(Vec3(0.0f, 5.0f, 0.0f), 5.0f, redMat));
-    
+    scene.add(new Sphere(Vec3(0.0f, 1.0f, 0.0f), 1.0f, redMat));
+    scene.add(new Sphere(Vec3(0.0f, 7.0f, 0.0f), 5.0f, redMat));
+
     double lastTime = glfwGetTime();
     int frameCount = 0;
     double fpsTime = lastTime;
