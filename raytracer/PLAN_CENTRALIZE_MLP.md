@@ -207,9 +207,9 @@ Since the number of weight/bias buffers changes with network depth, we need to:
 ## Implementation Steps
 
 ### Phase 1: Create Config Module (1 hour)
-- [ ] Create `raytracer/source/mlp_config.d`
-- [ ] Define `CoarseConfig`, `FineConfig`, `PosEncConfig`
-- [ ] Add compile-time validation (assert sizes match)
+- [x] Create `raytracer/source/mlp_config.d`
+- [x] Define `CoarseConfig`, `FineConfig`, `PosEncConfig`
+- [x] Add compile-time validation (assert sizes match)
 
 ### Phase 2: Refactor `mlp.d` Data Structures (2 hours)
 - [ ] Replace hardcoded enums with config-driven values
