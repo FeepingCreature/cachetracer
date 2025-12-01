@@ -7,7 +7,7 @@ import backend;
 import gl;
 import glcontext;
 import glshader;
-import shadertemplate : Callbacks, dedent, loop, merge, processTemplate, val, when;
+import templateutil : Callbacks, dedent, loop, merge, processTemplate, val, when;
 import std.array : appender;
 import std.conv;
 import std.format;

@@ -4,7 +4,7 @@
  */
 module shadegen;
 
-import shadertemplate : Callbacks, dedent, loop, merge, processTemplate, val, when;
+import templateutil : Callbacks, dedent, loop, merge, processTemplate, val, when;
 import std.algorithm;
 import std.array : appender, array;
 import std.format;

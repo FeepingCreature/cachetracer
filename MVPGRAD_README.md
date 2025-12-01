@@ -446,6 +446,157 @@ foreach (i; 0 .. 10) {
 }
 ```
 
+## Template Utility (`templateutil.d`)
+
+A generic string template processor useful for code generation, shader generation, or any structured text output. All logic lives in D callbacks rather than complex template syntax.
+
+### Basic Syntax
+
+```
+%{callback_name content%}
+```
+
+- Looks up `callback_name` in the callback map
+- Passes `content` (and the callback map) to the callback function
+- Replaces the entire `%{...%}` block with the callback's return value
+
+### Quick Example
+
+```d
+import templateutil;
+
+auto result = "Hello %{name%}!".processTemplate([
+    "name": val("World")
+]);
+// result == "Hello World!"
+```
+
+### Callback Functions
+
+#### `val(value)` - Simple substitution
+Returns a fixed value, ignoring any content.
+
+```d
+"x = %{v%}".processTemplate(["v": val(42)]);
+// "x = 42"
+```
+
+#### `loop(varName, start, end)` - Iteration
+Repeats content for each value in range, binding `varName` to current index.
+
+```d
+q{
+    %{items Item %{i%}
+    %}
+}.processTemplate([
+    "items": loop("i", 0, 3)
+]);
+// "Item 0\nItem 1\nItem 2\n"
+```
+
+#### `when(condition)` - Conditional
+Includes content only if condition is true.
+
+```d
+"A%{cond B%}C".processTemplate(["cond": when(true)]);   // "ABC"
+"A%{cond B%}C".processTemplate(["cond": when(false)]);  // "AC"
+```
+
+#### `merge(base, additions)` - Combine callbacks
+Creates a new callback map by merging additions into base (additions overwrite).
+
+```d
+auto base = ["a": val(1), "b": val(2)];
+auto merged = base.merge(["b": val(20), "c": val(3)]);
+// merged has: a=1, b=20, c=3
+```
+
+#### `dedent(text)` - Remove indentation
+Removes common leading whitespace from all lines. Useful for inline templates.
+
+```d
+auto code = dedent(q{
+    line1
+    line2
+        indented
+});
+// "line1\nline2\n    indented"
+```
+
+### Advanced: Custom Callbacks
+
+Callbacks have signature: `string delegate(string content, Callbacks callbacks)`
+
+```d
+// Custom callback that uppercases content
+auto upper = (string content, Callbacks cbs) {
+    import std.string : toUpper;
+    return processTemplate(content, cbs).toUpper;
+};
+
+"Say %{upper hello%}".processTemplate(["upper": upper]);
+// "Say HELLO"
+```
+
+### Advanced: Nested Templates
+
+Callbacks can recursively process content with modified callback sets:
+
+```d
+// Loop that also provides "is_last" flag
+auto myLoop = (string content, Callbacks cbs) {
+    auto result = appender!string;
+    foreach (i; 0 .. 3) {
+        result ~= processTemplate(content, cbs.merge([
+            "i": val(i),
+            "is_last": when(i == 2)
+        ]));
+    }
+    return result.data;
+};
+```
+
+### Whitespace Handling
+
+- Tags at line start absorb leading whitespace and trailing newline
+- Inline tags don't affect surrounding whitespace
+
+```d
+// Line-owning tag (indentation preserved in output)
+q{
+    code
+        %{loop item%{i%}%}
+    more
+}.processTemplate(["loop": loop("i", 0, 2)]);
+// "code\n    item0\n    item1\nmore"
+
+// Inline tag
+"x%{v%}y".processTemplate(["v": val(1)]);
+// "x1y"
+```
+
+### Real-World Example: Shader Generation
+
+```d
+size_t rank = 3;
+
+auto shader = q{
+    #version 430
+    
+    // Uniforms for each dimension
+    %{for_dims uniform uint dim%{d%};
+    %}
+    
+    void main() {
+        %{if_3d // 3D-specific code
+        uint z = cyclic(dim2);%}
+    }
+}.processTemplate([
+    "for_dims": loop("d", 0, rank),
+    "if_3d": when(rank == 3),
+]);
+```
+
 ## Architecture
 
 ```

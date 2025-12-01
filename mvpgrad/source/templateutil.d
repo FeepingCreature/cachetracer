@@ -1,14 +1,22 @@
 /**
- * Minimal shader template processor.
+ * Generic string template processor.
+ * 
+ * A minimal, flexible template system where all logic lives in D callbacks,
+ * not in the template syntax. Useful for code generation, shader generation,
+ * configuration files, or any structured text output.
  * 
  * Syntax: %{name content%}
  * - Finds callback by 'name', passes 'content' and current callbacks
  * - Callback returns replacement string
  * - Callbacks can recursively process content with modified callback sets
  * 
- * All logic (loops, conditionals, etc.) lives in D callbacks, not the processor.
+ * Example:
+ *   auto result = "Hello %{name%}!".processTemplate(["name": val("World")]);
+ *   // result == "Hello World!"
+ * 
+ * See MVPGRAD_README.md for full documentation and examples.
  */
-module shadertemplate;
+module templateutil;
 
 import std.algorithm : all, count, countUntil, filter, findSplit, map, minElement, startsWith, strip, until;
 import std.array : appender;
