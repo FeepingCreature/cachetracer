@@ -15,6 +15,7 @@ import optimizer;
 import scene : Scene, Ray, HitInfo, Material, shade;
 import camera;
 import gl;
+import mlp_config;
 
 /**
  * Two-stage MLP for faster rendering on low-end GPUs
@@ -25,38 +26,55 @@ class TwoStageMLP {
     Backend backend;
     TypedBuilder builder;
     
-    // Positional encoding config (shared between stages)
-    enum L = 6;
-    enum posEncSize = 3 * 2 * L;  // 36
+    // Validate config matches current 2-layer implementation
+    static assert(CoarseConfig.hiddenSizes.length == 2, 
+                  "Current implementation supports exactly 2 hidden layers for coarse network");
+    static assert(FineConfig.hiddenSizes.length == 2, 
+                  "Current implementation supports exactly 2 hidden layers for fine network");
     
-    // State vector size (bottleneck between stages)
-    enum stateSize = 8;
+    // Positional encoding - now from config
+    enum L = PosEncConfig.L;
+    enum posEncSize = PosEncConfig.size;
     
-    // Coarse network: 36 (pos enc) -> 256 -> 256 -> 8 (state vec)
-    enum v36 = value(posEncSize);
-    enum v256 = value(256);
-    enum v8 = value(stateSize);
+    // Coarse network sizes from config
+    enum coarseInputSize = CoarseConfig.inputSize;      // 36
+    enum coarseHidden0 = CoarseConfig.hiddenSizes[0];   // 256
+    enum coarseHidden1 = CoarseConfig.hiddenSizes[1];   // 256  
+    enum coarseOutputSize = CoarseConfig.outputSize;    // 8
+    
+    // Coarse network value enums
+    enum v36 = value(coarseInputSize);
+    enum v256_0 = value(coarseHidden0);
+    enum v256_1 = value(coarseHidden1);
+    enum v8 = value(coarseOutputSize);
     enum vBatch = value("batch");
     
-    // Coarse stage parameters
-    typeof(builder.parameter!(float, v36, v256)([posEncSize, 256], true)) coarse_w1;
-    typeof(builder.parameter!(float, v256)([256], true)) coarse_b1;
-    typeof(builder.parameter!(float, v256, v256)([256, 256], true)) coarse_w2;
-    typeof(builder.parameter!(float, v256)([256], true)) coarse_b2;
-    typeof(builder.parameter!(float, v256, v8)([256, stateSize], true)) coarse_w3;
-    typeof(builder.parameter!(float, v8)([stateSize], true)) coarse_b3;
+    // Coarse stage parameters - sizes from config
+    typeof(builder.parameter!(float, v36, v256_0)([coarseInputSize, coarseHidden0], true)) coarse_w1;
+    typeof(builder.parameter!(float, v256_0)([coarseHidden0], true)) coarse_b1;
+    typeof(builder.parameter!(float, v256_0, v256_1)([coarseHidden0, coarseHidden1], true)) coarse_w2;
+    typeof(builder.parameter!(float, v256_1)([coarseHidden1], true)) coarse_b2;
+    typeof(builder.parameter!(float, v256_1, v8)([coarseHidden1, coarseOutputSize], true)) coarse_w3;
+    typeof(builder.parameter!(float, v8)([coarseOutputSize], true)) coarse_b3;
     
-    // Fine network: (8 state + 36 pos enc) = 44 -> 32 -> 32 -> 3 (rgb)
-    enum v44 = value(stateSize + posEncSize);  // 44
-    enum v32 = value(32);
-    enum v3 = value(3);
+    // Fine network sizes from config
+    enum fineInputSize = FineConfig.inputSize;        // 44 (8 state + 36 pos_enc)
+    enum fineHidden0 = FineConfig.hiddenSizes[0];     // 32
+    enum fineHidden1 = FineConfig.hiddenSizes[1];     // 32
+    enum fineOutputSize = FineConfig.outputSize;      // 3
     
-    typeof(builder.parameter!(float, v44, v32)([44, 32], true)) fine_w1;
-    typeof(builder.parameter!(float, v32)([32], true)) fine_b1;
-    typeof(builder.parameter!(float, v32, v32)([32, 32], true)) fine_w2;
-    typeof(builder.parameter!(float, v32)([32], true)) fine_b2;
-    typeof(builder.parameter!(float, v32, v3)([32, 3], true)) fine_w3;
-    typeof(builder.parameter!(float, v3)([3], true)) fine_b3;
+    // Fine network value enums
+    enum v44 = value(fineInputSize);
+    enum v32_0 = value(fineHidden0);
+    enum v32_1 = value(fineHidden1);
+    enum v3 = value(fineOutputSize);
+    
+    typeof(builder.parameter!(float, v44, v32_0)([fineInputSize, fineHidden0], true)) fine_w1;
+    typeof(builder.parameter!(float, v32_0)([fineHidden0], true)) fine_b1;
+    typeof(builder.parameter!(float, v32_0, v32_1)([fineHidden0, fineHidden1], true)) fine_w2;
+    typeof(builder.parameter!(float, v32_1)([fineHidden1], true)) fine_b2;
+    typeof(builder.parameter!(float, v32_1, v3)([fineHidden1, fineOutputSize], true)) fine_w3;
+    typeof(builder.parameter!(float, v3)([fineOutputSize], true)) fine_b3;
     
     AdamW optimizer;
     
@@ -64,21 +82,21 @@ class TwoStageMLP {
         this.backend = backend;
         this.builder = TypedBuilder(backend);
         
-        // Initialize coarse parameters
-        coarse_w1 = builder.parameter!(float, v36, v256)([posEncSize, 256], true);
-        coarse_b1 = builder.parameter!(float, v256)([256], true);
-        coarse_w2 = builder.parameter!(float, v256, v256)([256, 256], true);
-        coarse_b2 = builder.parameter!(float, v256)([256], true);
-        coarse_w3 = builder.parameter!(float, v256, v8)([256, stateSize], true);
-        coarse_b3 = builder.parameter!(float, v8)([stateSize], true);
+        // Initialize coarse parameters - sizes from config
+        coarse_w1 = builder.parameter!(float, v36, v256_0)([coarseInputSize, coarseHidden0], true);
+        coarse_b1 = builder.parameter!(float, v256_0)([coarseHidden0], true);
+        coarse_w2 = builder.parameter!(float, v256_0, v256_1)([coarseHidden0, coarseHidden1], true);
+        coarse_b2 = builder.parameter!(float, v256_1)([coarseHidden1], true);
+        coarse_w3 = builder.parameter!(float, v256_1, v8)([coarseHidden1, coarseOutputSize], true);
+        coarse_b3 = builder.parameter!(float, v8)([coarseOutputSize], true);
         
-        // Initialize fine parameters
-        fine_w1 = builder.parameter!(float, v44, v32)([44, 32], true);
-        fine_b1 = builder.parameter!(float, v32)([32], true);
-        fine_w2 = builder.parameter!(float, v32, v32)([32, 32], true);
-        fine_b2 = builder.parameter!(float, v32)([32], true);
-        fine_w3 = builder.parameter!(float, v32, v3)([32, 3], true);
-        fine_b3 = builder.parameter!(float, v3)([3], true);
+        // Initialize fine parameters - sizes from config
+        fine_w1 = builder.parameter!(float, v44, v32_0)([fineInputSize, fineHidden0], true);
+        fine_b1 = builder.parameter!(float, v32_0)([fineHidden0], true);
+        fine_w2 = builder.parameter!(float, v32_0, v32_1)([fineHidden0, fineHidden1], true);
+        fine_b2 = builder.parameter!(float, v32_1)([fineHidden1], true);
+        fine_w3 = builder.parameter!(float, v32_1, v3)([fineHidden1, fineOutputSize], true);
+        fine_b3 = builder.parameter!(float, v3)([fineOutputSize], true);
         
         initializeWeights();
         // AdamW tuned for high-frequency features (checkerboard edges):
@@ -103,21 +121,21 @@ class TwoStageMLP {
             return generate!(() => uniform(-0.1f, 0.1f)).take(n).array;
         }
         
-        // Coarse stage
-        builder.upload(coarse_w1, genWeights(posEncSize * 256));
-        builder.upload(coarse_b1, genWeights(256));
-        builder.upload(coarse_w2, genWeights(256 * 256));
-        builder.upload(coarse_b2, genWeights(256));
-        builder.upload(coarse_w3, genWeights(256 * stateSize));
-        builder.upload(coarse_b3, genWeights(stateSize));
+        // Coarse stage - sizes from config
+        builder.upload(coarse_w1, genWeights(coarseInputSize * coarseHidden0));
+        builder.upload(coarse_b1, genWeights(coarseHidden0));
+        builder.upload(coarse_w2, genWeights(coarseHidden0 * coarseHidden1));
+        builder.upload(coarse_b2, genWeights(coarseHidden1));
+        builder.upload(coarse_w3, genWeights(coarseHidden1 * coarseOutputSize));
+        builder.upload(coarse_b3, genWeights(coarseOutputSize));
         
-        // Fine stage
-        builder.upload(fine_w1, genWeights(44 * 32));
-        builder.upload(fine_b1, genWeights(32));
-        builder.upload(fine_w2, genWeights(32 * 32));
-        builder.upload(fine_b2, genWeights(32));
-        builder.upload(fine_w3, genWeights(32 * 3));
-        builder.upload(fine_b3, genWeights(3));
+        // Fine stage - sizes from config
+        builder.upload(fine_w1, genWeights(fineInputSize * fineHidden0));
+        builder.upload(fine_b1, genWeights(fineHidden0));
+        builder.upload(fine_w2, genWeights(fineHidden0 * fineHidden1));
+        builder.upload(fine_b2, genWeights(fineHidden1));
+        builder.upload(fine_w3, genWeights(fineHidden1 * fineOutputSize));
+        builder.upload(fine_b3, genWeights(fineOutputSize));
     }
     
     /**

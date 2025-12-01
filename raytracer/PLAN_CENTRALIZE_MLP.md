@@ -212,10 +212,12 @@ Since the number of weight/bias buffers changes with network depth, we need to:
 - [x] Add compile-time validation (assert sizes match)
 
 ### Phase 2: Refactor `mlp.d` Data Structures (2 hours)
-- [ ] Replace hardcoded enums with config-driven values
-- [ ] Make parameter arrays instead of individual variables
-- [ ] Store weights/biases as `TypedParamNode[][2]` (weights, biases)
-- [ ] Update `initializeWeights()` to loop over layers
+- [x] Replace hardcoded enums with config-driven values
+- [x] Use config for all parameter sizes
+- [x] Add static asserts to validate config assumptions
+- [x] Update `initializeWeights()` to use config sizes
+
+**Note**: Keeping individual parameter variables (not arrays) since each has a unique type in D's template system. The win is that all sizes now come from the config!
 
 ### Phase 3: Refactor `mlp.d` Forward Passes (2 hours)
 - [ ] Create `forwardCoarseGeneric()` that loops over `CoarseConfig.hiddenSizes`
