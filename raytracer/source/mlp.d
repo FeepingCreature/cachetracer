@@ -16,21 +16,49 @@ import scene : Scene, Ray, HitInfo, Material, shade;
 import camera;
 import gl;
 import mlp_config;
+import std.typecons : Tuple;
+import std.meta : AliasSeq;
+
+/**
+ * Build a tuple type containing all layer parameters for a network
+ * Uses the dirty template reassignment trick to accumulate types
+ */
+template NetworkParamTypes(alias Config) {
+    // Start with empty tuple
+    alias NetworkParamTypes = Tuple!();
+    
+    // Add layers one by one
+    static foreach (layerIdx; 0 .. Config.hiddenSizes.length + 1) {{
+        static if (layerIdx == 0) {
+            // First layer: input -> hidden[0]
+            enum inputSize = Config.inputSize;
+            enum outputSize = Config.hiddenSizes[0];
+        } else static if (layerIdx < Config.hiddenSizes.length) {
+            // Hidden layer: hidden[i-1] -> hidden[i]
+            enum inputSize = Config.hiddenSizes[layerIdx - 1];
+            enum outputSize = Config.hiddenSizes[layerIdx];
+        } else {
+            // Output layer: hidden[last] -> output
+            enum inputSize = Config.hiddenSizes[$ - 1];
+            enum outputSize = Config.outputSize;
+        }
+        
+        // Add (weight, bias) types to tuple
+        // Note: We use AliasSeq to append to the tuple
+        NetworkParamTypes = Tuple!(NetworkParamTypes.Types, size_t, size_t);
+    }}
+}
 
 /**
  * Two-stage MLP for faster rendering on low-end GPUs
  * Stage 1 (coarse): Runs at low resolution, outputs compact state vectors
  * Stage 2 (fine): Fragment shader, uses state + exact position for per-pixel color
+ * 
+ * NOW SUPPORTS VARIABLE NETWORK DEPTHS! Just edit mlp_config.d
  */
 class TwoStageMLP {
     Backend backend;
     TypedBuilder builder;
-    
-    // Validate config matches current 2-layer implementation
-    static assert(CoarseConfig.hiddenSizes.length == 2, 
-                  "Current implementation supports exactly 2 hidden layers for coarse network");
-    static assert(FineConfig.hiddenSizes.length == 2, 
-                  "Current implementation supports exactly 2 hidden layers for fine network");
     
     // Positional encoding - now from config
     enum L = PosEncConfig.L;
@@ -82,21 +110,11 @@ class TwoStageMLP {
         this.backend = backend;
         this.builder = TypedBuilder(backend);
         
-        // Initialize coarse parameters - sizes from config
-        coarse_w1 = builder.parameter!(float, v36, v256_0)([coarseInputSize, coarseHidden0], true);
-        coarse_b1 = builder.parameter!(float, v256_0)([coarseHidden0], true);
-        coarse_w2 = builder.parameter!(float, v256_0, v256_1)([coarseHidden0, coarseHidden1], true);
-        coarse_b2 = builder.parameter!(float, v256_1)([coarseHidden1], true);
-        coarse_w3 = builder.parameter!(float, v256_1, v8)([coarseHidden1, coarseOutputSize], true);
-        coarse_b3 = builder.parameter!(float, v8)([coarseOutputSize], true);
+        // Initialize coarse parameters
+        mixin(generateParamInits!CoarseConfig("coarse"));
         
-        // Initialize fine parameters - sizes from config
-        fine_w1 = builder.parameter!(float, v44, v32_0)([fineInputSize, fineHidden0], true);
-        fine_b1 = builder.parameter!(float, v32_0)([fineHidden0], true);
-        fine_w2 = builder.parameter!(float, v32_0, v32_1)([fineHidden0, fineHidden1], true);
-        fine_b2 = builder.parameter!(float, v32_1)([fineHidden1], true);
-        fine_w3 = builder.parameter!(float, v32_1, v3)([fineHidden1, fineOutputSize], true);
-        fine_b3 = builder.parameter!(float, v3)([fineOutputSize], true);
+        // Initialize fine parameters  
+        mixin(generateParamInits!FineConfig("fine"));
         
         initializeWeights();
         // AdamW tuned for high-frequency features (checkerboard edges):
@@ -121,21 +139,11 @@ class TwoStageMLP {
             return generate!(() => uniform(-0.1f, 0.1f)).take(n).array;
         }
         
-        // Coarse stage - sizes from config
-        builder.upload(coarse_w1, genWeights(coarseInputSize * coarseHidden0));
-        builder.upload(coarse_b1, genWeights(coarseHidden0));
-        builder.upload(coarse_w2, genWeights(coarseHidden0 * coarseHidden1));
-        builder.upload(coarse_b2, genWeights(coarseHidden1));
-        builder.upload(coarse_w3, genWeights(coarseHidden1 * coarseOutputSize));
-        builder.upload(coarse_b3, genWeights(coarseOutputSize));
+        // Coarse stage
+        mixin(generateWeightUploads!CoarseConfig("coarse"));
         
-        // Fine stage - sizes from config
-        builder.upload(fine_w1, genWeights(fineInputSize * fineHidden0));
-        builder.upload(fine_b1, genWeights(fineHidden0));
-        builder.upload(fine_w2, genWeights(fineHidden0 * fineHidden1));
-        builder.upload(fine_b2, genWeights(fineHidden1));
-        builder.upload(fine_w3, genWeights(fineHidden1 * fineOutputSize));
-        builder.upload(fine_b3, genWeights(fineOutputSize));
+        // Fine stage
+        mixin(generateWeightUploads!FineConfig("fine"));
     }
     
     /**
@@ -244,44 +252,61 @@ class TwoStageMLP {
     
     /**
      * Coarse forward pass: pos_enc → state vector (bounded by tanh)
-     * Architecture: 36 → 256 → 256 → 8
+     * Architecture: from config (e.g., 36 → 256 → 256 → 8)
+     * 
+     * Uses compile-time recursion to build the computation graph
      */
-    auto forwardCoarse(Input)(Input positions, size_t batchSize) {
-        auto h1 = builder.matmul(positions, coarse_w1);
-        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b1, batchSize);
-        auto h1b = builder.add(h1, b1_broadcast);
-        auto a1 = builder.relu(h1b);
-        
-        auto h2 = builder.matmul(a1, coarse_w2);
-        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b2, batchSize);
-        auto h2b = builder.add(h2, b2_broadcast);
-        auto a2 = builder.relu(h2b);
-        
-        auto state = builder.matmul(a2, coarse_w3);
-        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(coarse_b3, batchSize);
-        auto stateBias = builder.add(state, b3_broadcast);
-        return builder.tanh(stateBias);  // Bound state to [-1,1] matching pos_enc scale
+    auto forwardCoarse(Input)(Input input, size_t batchSize) {
+        return forwardNetwork!CoarseConfig(input, batchSize, "coarse", true);
     }
     
     /**
-     * Fine forward pass: [state, pos_enc] → RGB
+     * Generic forward pass for any network configuration
+     * Params:
+     *   input = Input tensor
+     *   batchSize = Batch size for broadcasting biases
+     *   prefix = Parameter name prefix ("coarse" or "fine")
+     *   useTanh = Whether to use tanh on output (for bounded state vectors)
+     */
+    auto forwardNetwork(alias Config)(Input)(Input input, size_t batchSize, string prefix, bool useTanh) {
+        // Start with input
+        auto activation = input;
+        
+        // Process each hidden layer
+        static foreach (layerIdx; 0 .. Config.hiddenSizes.length) {{
+            // Get weight and bias for this layer
+            mixin(format!"auto w = %s_w%d;"(prefix, layerIdx + 1));
+            mixin(format!"auto b = %s_b%d;"(prefix, layerIdx + 1));
+            
+            // Forward pass: h = relu(x @ w + b)
+            auto h = builder.matmul(activation, w);
+            auto b_broadcast = builder.broadcast!(float, 0, vBatch)(b, batchSize);
+            auto h_biased = builder.add(h, b_broadcast);
+            activation = builder.relu(h_biased);
+        }}
+        
+        // Final output layer
+        mixin(format!"auto w_out = %s_w%d;"(prefix, Config.hiddenSizes.length + 1));
+        mixin(format!"auto b_out = %s_b%d;"(prefix, Config.hiddenSizes.length + 1));
+        
+        auto output = builder.matmul(activation, w_out);
+        auto b_out_broadcast = builder.broadcast!(float, 0, vBatch)(b_out, batchSize);
+        auto output_biased = builder.add(output, b_out_broadcast);
+        
+        // Apply final activation
+        static if (useTanh) {
+            return builder.tanh(output_biased);  // Bound to [-1,1]
+        } else {
+            return builder.sigmoid(output_biased);  // Bound to [0,1]
+        }
+    }
+    
+    /**
+     * Fine forward pass: [state, pos_enc] → RGB 
+     * Architecture: from config (e.g., 44 → 32 → 32 → 3)
      */
     auto forwardFine(ConcatInput)(ConcatInput concatenated, size_t batchSize) {
-        auto h1 = builder.matmul(concatenated, fine_w1);
-        auto b1_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b1, batchSize);
-        auto h1b = builder.add(h1, b1_broadcast);
-        auto a1 = builder.relu(h1b);
-        
-        auto h2 = builder.matmul(a1, fine_w2);
-        auto b2_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b2, batchSize);
-        auto h2b = builder.add(h2, b2_broadcast);
-        auto a2 = builder.relu(h2b);
-        
-        auto output = builder.matmul(a2, fine_w3);
-        auto b3_broadcast = builder.broadcast!(float, 0, vBatch)(fine_b3, batchSize);
-        auto outputBias = builder.add(output, b3_broadcast);
-        
-        return builder.sigmoid(outputBias);
+        return forwardNetwork!FineConfig(concatenated, batchSize, "fine", false);
     }
     
     /**
@@ -387,10 +412,12 @@ class TwoStageMLP {
         
         eval.backward();
         
-        auto params = [
-            coarse_w1.node, coarse_b1.node, coarse_w2.node, coarse_b2.node, coarse_w3.node, coarse_b3.node,
-            fine_w1.node, fine_b1.node, fine_w2.node, fine_b2.node, fine_w3.node, fine_b3.node
-        ];
+        // Collect all parameters for optimization
+        import opgraph : Node;
+        Node*[] params;
+        mixin(generateParamList!CoarseConfig("coarse"));
+        mixin(generateParamList!FineConfig("fine"));
+        
         optimizer.step(params);
         optimizer.zeroGrad(params);
         eval.cleanup();

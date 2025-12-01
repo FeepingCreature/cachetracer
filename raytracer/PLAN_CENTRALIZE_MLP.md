@@ -220,9 +220,16 @@ Since the number of weight/bias buffers changes with network depth, we need to:
 **Note**: Keeping individual parameter variables (not arrays) since each has a unique type in D's template system. The win is that all sizes now come from the config!
 
 ### Phase 3: Refactor `mlp.d` Forward Passes (2 hours)
-- [ ] Create `forwardCoarseGeneric()` that loops over `CoarseConfig.hiddenSizes`
-- [ ] Create `forwardFineGeneric()` that loops over `FineConfig.hiddenSizes`
-- [ ] Use compile-time `static foreach` to unroll if needed
+- [x] Create `forwardNetwork()` template that works for any config
+- [x] Use compile-time `static foreach` to build layers dynamically
+- [x] Use string mixins to generate parameter declarations
+- [x] Remove 2-layer restriction - now supports arbitrary depths!
+
+**Implementation notes:**
+- Used string mixin generation for parameter declarations (can't use tuples with `typeof(builder.parameter(...))`)
+- `forwardNetwork` template uses `static foreach` to build computation graph at compile time
+- All parameter access uses `mixin()` with formatted strings to reference dynamically-named variables
+- Optimizer parameter list also generated dynamically
 
 ### Phase 4: Generate GLSL Shaders (3 hours)
 - [ ] Create `generateMLPForwardGLSL()` template function
